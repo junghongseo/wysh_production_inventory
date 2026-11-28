@@ -1,16 +1,7 @@
 import React, { useMemo } from 'react';
 import { useWysh } from '../WyshContext';
 import { calculateItemStock } from '../utils/stockUtils';
-
-const dateAddDays = (dateStr, days) => {
-  if (!dateStr) return '';
-  const d = new Date(dateStr + 'T00:00:00');
-  d.setDate(d.getDate() + days);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
+import { getTodayStr, addDays } from '../utils/date';
 
 const HeaderStats = () => {
   const { products, plans, inventory, reports } = useWysh();
@@ -20,7 +11,8 @@ const HeaderStats = () => {
     const productCount = (products || []).length;
 
     // B. Pending Plans count
-    const todayStr = new Date().toISOString().split('T')[0];
+    // 현지(한국) 날짜. toISOString() 은 UTC 라 0~9시에 어제 날짜가 됐다
+    const todayStr = getTodayStr();
     const pendingCount = (plans || []).filter(p => p && p.startDate && p.startDate >= todayStr).length;
 
     // C. Total Available Stock count (100% matching InventoryView's "출고 가능 계획만 보기" filter)
@@ -40,7 +32,7 @@ const HeaderStats = () => {
         const itemBotDate = it.bottlingDate || plan.bottlingDate;
         if (!itemBotDate) return;
 
-        const shippingLimit = it.shippingLimit || (itemBotDate ? dateAddDays(itemBotDate, prod ? (prod.shippingLimitDays ?? 7) : 7) : plan.shippingLimit);
+        const shippingLimit = it.shippingLimit || (itemBotDate ? addDays(itemBotDate, prod ? (prod.shippingLimitDays ?? 7) : 7) : plan.shippingLimit);
 
         // Filter: 출고 가능 계획만 (오늘 >= 병입일 AND 오늘 <= 출고기한)
         const isActive = shippingLimit >= todayStr && todayStr >= itemBotDate;

@@ -43,10 +43,6 @@ const settle = (label, error) => {
   return { ok: false, retryable: false };
 };
 
-// 테이블이 아직 없을 때(마이그레이션 전)의 오류인지
-const isMissingTableError = (error) =>
-  !!error && (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|Could not find the table/i.test(error.message || ''));
-
 /**
  * @param {{ canReadRecipes?: boolean }} options
  *   canReadRecipes: 배합 데이터(비율·레시피 메모·부자재 구성)를 받을 권한이 있는지.
@@ -78,16 +74,12 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
   const { data: remoteProducts, error: errProducts } = productsRes;
   if (errProducts) throw errProducts;
 
-  // 배합 데이터는 product_recipes 에서 읽는다 (권한 없는 사람에게는 RLS 가 빈 결과를 준다).
-  // 테이블이 아직 없으면(2-A 마이그레이션 전) products 의 기존 컬럼을 쓴다.
-  let recipesById = null;
+  // 배합 데이터는 product_recipes 에서만 읽는다 (권한 없는 사람에게는 RLS 가 빈 결과를 준다)
+  let recipesById = new Map();
   if (canReadRecipes) {
     const { data: remoteRecipes, error: errRecipes } = recipesRes;
-    if (errRecipes) {
-      if (!isMissingTableError(errRecipes)) throw errRecipes;
-    } else {
-      recipesById = new Map((remoteRecipes || []).map(r => [r.product_id, r]));
-    }
+    if (errRecipes) throw errRecipes;
+    recipesById = new Map((remoteRecipes || []).map(r => [r.product_id, r]));
   }
 
   const { data: remotePlans, error: errPlans } = plansRes;
@@ -105,16 +97,7 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
     if (errNotes) {
       console.warn("Supabase Fetch Warn: calendar_notes query failed, maybe table is not created yet.", errNotes);
     } else if (remoteNotes) {
-      const bannerNote = remoteNotes.find(n => n.date_str === '__banner_settings__');
-      if (bannerNote && bannerNote.content) {
-        try {
-          remoteBannerSettings = JSON.parse(bannerNote.content);
-        } catch (e) {
-          console.warn("Failed to parse remote banner settings:", e);
-        }
-      }
       mappedCalendarNotes = remoteNotes
-        .filter(n => n.date_str !== '__banner_settings__')
         .map(n => ({
           dateStr: n.date_str,
           title: n.title,
@@ -127,11 +110,11 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
     console.warn("Supabase Fetch Warning (calendar_notes):", errNotesFetch);
   }
 
-  // 배너 설정은 app_settings 가 기준. 테이블이 없거나 값이 없으면 위의 calendar_notes 값을 쓴다.
+  // 배너 설정은 app_settings 에 있다
   try {
     const { data: bannerRow, error: errBanner } = bannerRes;
     if (errBanner) {
-      if (!isMissingTableError(errBanner)) console.warn("Supabase Fetch Warn: app_settings query failed.", errBanner);
+      console.warn("Supabase Fetch Warn: app_settings query failed.", errBanner);
     } else if (bannerRow?.value) {
       remoteBannerSettings = bannerRow.value;
     }
@@ -146,10 +129,8 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
       console.warn("Supabase Fetch Warn: reports query failed, maybe table is not created yet.", errReports);
     } else if (remoteReports) {
       mappedReports = remoteReports.map(r => {
-        const isConfirmed = r.confirmed !== undefined && r.confirmed !== null 
-          ? !!r.confirmed 
-          : (r.details && r.details.confirmed !== undefined ? !!r.details.confirmed : false);
-        const confirmedAt = r.confirmed_at || r.details?.confirmedAt || null;
+        const isConfirmed = !!r.details?.confirmed;
+        const confirmedAt = r.details?.confirmedAt || null;
 
         return {
           id: r.id,
@@ -223,17 +204,17 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
       resolveProductCategory({ category: p.category, isFlavor: p.is_flavor, isSubIngredient: p.is_sub_ingredient });
     const baseProdIdVal = p.base_product_id !== undefined ? p.base_product_id : null;
 
-    // 배합 필드: 권한 없음 → 비움, product_recipes 있음 → 그 값(없으면 products 기존 값), 테이블 없음 → products 기존 값
+    // 배합 필드: 권한 없음 → 비움, 있으면 product_recipes 값 (products 의 배합 컬럼은 2-B 이후 항상 비어 있다)
     let recipe;
     if (!canReadRecipes) {
       recipe = { ingredients: [], recipeMemo: '', packaging: null, recipeHidden: true };
     } else {
-      const r = recipesById ? recipesById.get(p.id) : null;
-      const ingredients = r?.ingredients ?? p.ingredients;
-      const packaging = r?.packaging ?? p.packaging;
+      const r = recipesById.get(p.id);
+      const ingredients = r?.ingredients;
+      const packaging = r?.packaging;
       recipe = {
         ingredients: Array.isArray(ingredients) ? ingredients : [],
-        recipeMemo: r?.recipe_memo || p.recipe_memo || p.recipeMemo || p.memo || '',
+        recipeMemo: r?.recipe_memo || '',
         // packaging 이 없거나 미설정이면 null → 로컬 값 유지 (WyshContext 병합)
         packaging: Array.isArray(packaging) ? packaging : null,
         recipeHidden: false
@@ -387,7 +368,7 @@ export const pushProductToSupabase = async (product) => {
     // DB 트리거가 products 의 배합 필드를 product_recipes 로 복사한다.
     const recipeColumns = product.recipeHidden ? {} : {
       ingredients: product.ingredients,
-      recipe_memo: product.recipeMemo || product.memo || '',
+      recipe_memo: product.recipeMemo || '',
       // 부자재 구성을 모르는(설정 전) 로컬 제품은 키를 빼서 원격 값을 null로 덮어쓰지 않음
       ...(Array.isArray(product.packaging) ? { packaging: product.packaging } : {})
     };
@@ -411,19 +392,7 @@ export const pushProductToSupabase = async (product) => {
       default_heating_temp: product.defaultHeatingTemp,
       default_heater_temp: product.defaultHeaterTemp
     };
-    // 마이그레이션이 아직 적용되지 않은 선택 컬럼은 빼고 다시 시도 (값은 로컬에 유지됨)
-    const OPTIONAL_COLUMNS = ['recipe_memo', 'sale_price', 'packaging'];
-    let payload = { ...dbProduct };
-    let { error } = await supabase.from('products').upsert(payload);
-    for (let attempt = 0; error && attempt < OPTIONAL_COLUMNS.length; attempt++) {
-      const msg = error.message || '';
-      const missingCols = OPTIONAL_COLUMNS.filter(c => c in payload && msg.includes(c));
-      if (missingCols.length === 0 && error.code !== 'PGRST204') break;
-      const toDrop = missingCols.length > 0 ? missingCols : OPTIONAL_COLUMNS.filter(c => c in payload);
-      if (toDrop.length === 0) break;
-      toDrop.forEach(c => { delete payload[c]; });
-      ({ error } = await supabase.from('products').upsert(payload));
-    }
+    const { error } = await supabase.from('products').upsert(dbProduct);
     return settle("Supabase Push Error (Product):", error);
   } catch (e) {
     return settle("Supabase Push Error (Product):", e);
@@ -533,28 +502,20 @@ export const pushReportToSupabase = async (report) => {
       confirmedAt: report.confirmedAt || null
     };
 
+    // 확인 상태는 details.confirmed / confirmedAt 에만 저장한다 (reports 테이블에 confirmed 컬럼은 없다)
     const dbReport = {
       id: report.id,
       plan_id: report.planId,
       type: report.type,
       worker_name: report.workerName,
-      confirmed: !!report.confirmed,
-      confirmed_at: report.confirmedAt || null,
       checked_items: report.checkedItems,
       details: reportDetails,
       created_at: report.createdAt,
       ...attributionColumns(report)
     };
-    
+
     const { error } = await supabase.from('reports').upsert(dbReport);
-    if (error) {
-      // If confirmed column doesn't exist on remote table schema, fallback without top-level confirmed columns
-      delete dbReport.confirmed;
-      delete dbReport.confirmed_at;
-      const { error: fallbackErr } = await supabase.from('reports').upsert(dbReport);
-      return settle("Supabase Push Error (Report):", fallbackErr);
-    }
-    return OK;
+    return settle("Supabase Push Error (Report):", error);
   } catch (e) {
     return settle("Supabase Push Error (Report):", e);
   }
@@ -575,7 +536,7 @@ export const sendAIManagerMessage = async (userMessage, type = 'chat', sessionId
   if (!supabase) {
     throw new Error("Supabase 클라이언트가 초기화되지 않았습니다.");
   }
-  
+
   try {
     const clientApiKey = import.meta.env.VITE_GEMINI_API_KEY || undefined;
     // Supabase Edge Function 'ai-manager' 호출
@@ -677,30 +638,6 @@ export const fetchChatMessagesBySession = async (sessionId) => {
   }
 };
 
-export const fetchChatHistoryFromSupabase = async () => {
-  if (!supabase) return [];
-  try {
-    const { data, error } = await supabase.from('chat_history').select('*').order('created_at', { ascending: true });
-    if (error) throw error;
-    return data || [];
-  } catch (e) {
-    console.warn("Chat history fetch warn:", e);
-    return [];
-  }
-};
-
-export const fetchEventsFromSupabase = async () => {
-  if (!supabase) return [];
-  try {
-    const { data, error } = await supabase.from('events').select('*').order('event_date', { ascending: true });
-    if (error) throw error;
-    return data || [];
-  } catch (e) {
-    console.warn("Events fetch warn:", e);
-    return [];
-  }
-};
-
 export const pushMaterialCostToSupabase = async (materialCost) => {
   if (!supabase) return { ok: false, retryable: true };
   try {
@@ -731,23 +668,6 @@ export const deleteMaterialCostFromSupabase = async (id) => {
     return settle("Supabase Push Error (Delete Material Cost):", error);
   } catch (e) {
     return settle("Supabase Push Error (Delete Material Cost):", e);
-  }
-};
-
-export const pushEventToSupabase = async (eventData) => {
-  if (!supabase) return;
-  try {
-    const { error } = await supabase.from('events').upsert({
-      id: eventData.id || 'evt-' + Date.now(),
-      title: eventData.title,
-      event_date: eventData.eventDate,
-      product_id: eventData.productId || null,
-      target_qty: eventData.targetQty || 0,
-      memo: eventData.memo || ''
-    });
-    if (error) throw error;
-  } catch (e) {
-    console.error("Event Push Error:", e);
   }
 };
 

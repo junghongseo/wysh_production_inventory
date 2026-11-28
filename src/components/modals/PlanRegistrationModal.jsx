@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useWysh } from '../../WyshContext';
+import { getTodayStr, addDays as dateAddDays } from '../../utils/date';
+import { getBaseRatio, resolveBaseProduct, baseYogurtToMilkLiters } from '../../utils/baseYogurt';
 
 const PlanRegistrationModal = ({ 
   isOpen, 
@@ -13,20 +15,6 @@ const PlanRegistrationModal = ({
   onRequestSubPlanModal
 }) => {
   const { plans, products, addPlan, updatePlan } = useWysh();
-
-  // Local-time safe YYYY-MM-DD helper
-  const getTodayStr = () => {
-    const today = new Date();
-    const offset = today.getTimezoneOffset() * 60000;
-    return new Date(today.getTime() - offset).toISOString().split('T')[0];
-  };
-
-  const dateAddDays = (dateStr, days) => {
-    if (!dateStr) return '';
-    const d = new Date(dateStr + 'T00:00:00');
-    d.setDate(d.getDate() + days);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  };
 
   // Main plan category: 'yogurt' | 'sub_ingredient'
   const [planType, setPlanType] = useState('yogurt');
@@ -243,9 +231,7 @@ const PlanRegistrationModal = ({
         if (prod.isFlavor) {
           const flavorYield = prod.yield || 100;
           const inputWeightG = itemTotalWeightG / (flavorYield / 100);
-          const baseIng = prod.ingredients?.find(i => i.name.includes('위시그릭') || i.name.includes('플레인')) || prod.ingredients?.[0];
-          const baseRatio = baseIng ? baseIng.ratio : 70;
-          baseYogurtG = inputWeightG * (baseRatio / 100);
+          baseYogurtG = inputWeightG * (getBaseRatio(prod, yogurtProducts) / 100);
         } else {
           baseYogurtG = itemTotalWeightG;
         }
@@ -267,29 +253,8 @@ const PlanRegistrationModal = ({
     const totalBaseYogurtG = computedItems.reduce((sum, item) => sum + item.baseYogurtG, 0);
     if (totalBaseYogurtG === 0) return 0;
 
-    let baseProduct = computedItems.map(d => d.product).find(p => p && !p.isFlavor);
-    if (!baseProduct) {
-      const flavorItem = computedItems.find(d => d.product && d.product.isFlavor && d.product.baseProductId);
-      if (flavorItem) {
-        baseProduct = yogurtProducts.find(p => p.id === flavorItem.product.baseProductId);
-      }
-    }
-    if (!baseProduct) {
-      const flavorItem = computedItems.find(d => d.product && d.product.isFlavor);
-      if (flavorItem) {
-        const firstIngName = flavorItem.product.ingredients?.[0]?.name;
-        if (firstIngName) {
-          baseProduct = yogurtProducts.find(p => p.name.includes(firstIngName) || firstIngName.includes(p.name));
-        }
-      }
-    }
-    if (!baseProduct) {
-      baseProduct = yogurtProducts.find(p => !p.isFlavor) || yogurtProducts[0];
-    }
-
-    const baseYield = baseProduct ? (baseProduct.yield || 28) : 28;
-    const totalRawMilkG = totalBaseYogurtG / (baseYield / 100);
-    return totalRawMilkG / 1000;
+    const baseProduct = resolveBaseProduct(computedItems.map(d => d.product), yogurtProducts);
+    return baseYogurtToMilkLiters(totalBaseYogurtG, baseProduct);
   }, [computedItems, yogurtProducts]);
 
   // Fermenter validation for Yogurt Plan

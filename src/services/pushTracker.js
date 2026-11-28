@@ -18,8 +18,6 @@ export const resetPushFailures = () => {
   failureCount = 0;
 };
 
-export const getPushFailureCount = () => failureCount;
-
 /**
  * 전송 중인 요청이 끝날 때까지(최대 timeoutMs) 기다린다.
  * @returns {Promise<{ pending: number, failures: number }>}

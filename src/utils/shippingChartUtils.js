@@ -1,3 +1,4 @@
+import { getTodayStr } from './date.js';
 // Helpers for OrderView (주문 엑셀 정리 / 공식 출고표 / 출고 동향 분석)
 
 // Color Palette for Products in Analytics Chart
@@ -14,12 +15,8 @@ export const PRODUCT_COLORS = [
   '#a855f7'  // Purple
 ];
 
-// Local-time safe today string (YYYY-MM-DD)
-export const getLocalTodayStr = () => {
-  const today = new Date();
-  const offset = today.getTimezoneOffset() * 60000;
-  return new Date(today.getTime() - offset).toISOString().split('T')[0];
-};
+// 오늘 날짜(현지 시각) — 공용 함수를 그대로 쓴다
+export const getLocalTodayStr = () => getTodayStr();
 
 // 'YYYY-MM-DD' -> 'YY-MM-DD 출고표'
 export const formatChartTitle = (dateStr) => {

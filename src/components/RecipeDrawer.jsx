@@ -60,15 +60,15 @@ const RecipeDrawer = ({ isOpen, onClose, planId }) => {
 
                 {/* Print / PDF Action Button */}
                 <div style={{ marginBottom: '20px' }} className="drawer-print-actions">
-                  <button 
-                    className="btn-success" 
+                  <button
+                    className="btn-success"
                     onClick={handlePrint}
-                    style={{ 
-                      width: '100%', 
-                      justifyContent: 'center', 
-                      background: 'linear-gradient(135deg, #f97316, #ea580c)', 
-                      border: 'none', 
-                      fontWeight: 600 
+                    style={{
+                      width: '100%',
+                      justifyContent: 'center',
+                      background: 'linear-gradient(135deg, #f97316, #ea580c)',
+                      border: 'none',
+                      fontWeight: 600
                     }}
                   >
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '6px' }}>
@@ -258,15 +258,15 @@ const RecipeDrawer = ({ isOpen, onClose, planId }) => {
 
                 {/* Print / PDF Action Button */}
                 <div style={{ marginBottom: '20px' }} className="drawer-print-actions">
-                  <button 
-                    className="btn-success" 
+                  <button
+                    className="btn-success"
                     onClick={handlePrint}
-                    style={{ 
-                      width: '100%', 
-                      justifyContent: 'center', 
-                      background: 'linear-gradient(135deg, var(--color-primary), var(--color-accent))', 
-                      border: 'none', 
-                      fontWeight: 600 
+                    style={{
+                      width: '100%',
+                      justifyContent: 'center',
+                      background: 'linear-gradient(135deg, var(--color-primary), var(--color-accent))',
+                      border: 'none',
+                      fontWeight: 600
                     }}
                   >
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '6px' }}>
@@ -408,7 +408,7 @@ const RecipeDrawer = ({ isOpen, onClose, planId }) => {
                       </div>
                     )}
                     {/* Item Product Recipe Memo */}
-                    {(itDetail.product.recipeMemo || itDetail.product.memo) && (
+                    {itDetail.product.recipeMemo && (
                       <div className="note-card" style={{ marginTop: '14px', flexDirection: 'column', alignItems: 'stretch', gap: '6px', width: '100%', boxSizing: 'border-box' }}>
                         <div style={{ display: 'flex', gap: '6px', alignItems: 'center', fontWeight: 600, color: 'var(--color-primary)', fontSize: '0.85rem' }}>
                           <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -418,7 +418,7 @@ const RecipeDrawer = ({ isOpen, onClose, planId }) => {
                           <span>📝 {itDetail.product.name} 제조 레시피 메모</span>
                         </div>
                         <div style={{ whiteSpace: 'pre-wrap', lineHeight: '1.5', width: '100%', color: 'var(--text-primary)', fontSize: '0.83rem', textAlign: 'left' }}>
-                          {itDetail.product.recipeMemo || itDetail.product.memo}
+                          {itDetail.product.recipeMemo}
                         </div>
                       </div>
                     )}
