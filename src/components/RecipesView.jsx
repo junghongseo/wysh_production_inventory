@@ -84,7 +84,7 @@ const RecipesView = ({
       setDefaultInoculationTemp(selectedProduct.defaultInoculationTemp !== undefined ? selectedProduct.defaultInoculationTemp : 42);
       setDefaultHeatingTemp(selectedProduct.defaultHeatingTemp !== undefined ? selectedProduct.defaultHeatingTemp : 43);
       setDefaultHeaterTemp(selectedProduct.defaultHeaterTemp !== undefined ? selectedProduct.defaultHeaterTemp : 44);
-      setRecipeMemo(selectedProduct.recipeMemo || selectedProduct.memo || '');
+      setRecipeMemo(selectedProduct.recipeMemo || '');
       setProductSalePrice(selectedProduct.salePrice ?? '');
       setProductPackaging(Array.isArray(selectedProduct.packaging) ? selectedProduct.packaging.map(p => ({ ...p })) : []);
     } else {
@@ -308,7 +308,7 @@ const RecipesView = ({
       setDefaultInoculationTemp(selectedProduct.defaultInoculationTemp !== undefined ? selectedProduct.defaultInoculationTemp : 42);
       setDefaultHeatingTemp(selectedProduct.defaultHeatingTemp !== undefined ? selectedProduct.defaultHeatingTemp : 43);
       setDefaultHeaterTemp(selectedProduct.defaultHeaterTemp !== undefined ? selectedProduct.defaultHeaterTemp : 44);
-      setRecipeMemo(selectedProduct.recipeMemo || selectedProduct.memo || '');
+      setRecipeMemo(selectedProduct.recipeMemo || '');
       setProductSalePrice(selectedProduct.salePrice ?? '');
       setProductPackaging(Array.isArray(selectedProduct.packaging) ? selectedProduct.packaging.map(p => ({ ...p })) : []);
     }

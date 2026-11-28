@@ -234,12 +234,6 @@ export const WyshProvider = ({ children }) => {
 
       const localInitial = loadInitialLocalStorageData();
 
-      // Clear local tombstone filters to prevent unintended auto-deletions
-      localStorage.removeItem('wysh_deleted_notes');
-      localStorage.removeItem('wysh_deleted_reports');
-      localStorage.removeItem('wysh_deleted_plans');
-      localStorage.removeItem('wysh_deleted_material_costs');
-
       // 보조 테이블 조회가 실패하면(null) 로컬 값을 유지한다
       const finalNotes = mappedCalendarNotes ?? (localInitial.calendarNotes || []);
       const finalReports = mappedReports ?? (localInitial.reports || []);
@@ -252,7 +246,7 @@ export const WyshProvider = ({ children }) => {
       const mergedProductsMap = new Map();
       mappedProducts.forEach(p => {
         const localP = currentLocalProducts.find(lp => lp.id === p.id);
-        const localMemo = localP ? (localP.recipeMemo || localP.memo || '') : '';
+        const localMemo = localP ? (localP.recipeMemo || '') : '';
         // 배합 데이터 권한이 없으면 로컬에 남아 있던 예전 값으로 되살리지 않는다
         const mergedProduct = p.recipeHidden ? {
           ...p,
@@ -547,7 +541,7 @@ export const WyshProvider = ({ children }) => {
           if (productId) {
             itemActualQtys[productId] = qty;
           }
-          const newTotalActualQty = Object.keys(itemActualQtys).length > 0 
+          const newTotalActualQty = Object.keys(itemActualQtys).length > 0
             ? Object.values(itemActualQtys).reduce((a, b) => a + b, 0)
             : qty;
 
