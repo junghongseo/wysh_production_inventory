@@ -312,7 +312,8 @@ export const AuthProvider = ({ children }) => {
     [profiles]
   );
 
-  const value = {
+  // 값이 바뀔 때만 새 객체를 만들어, 이 Context 를 쓰는 화면이 불필요하게 다시 그려지지 않게 한다
+  const value = useMemo(() => ({
     session,
     user: session?.user || null,
     profile,
@@ -329,7 +330,7 @@ export const AuthProvider = ({ children }) => {
     refreshProfiles,
     callAdminUsers,
     updateUserPermissions
-  };
+  }), [session, profile, profiles, profilesById, authLoading, profileLoading, authNotice, can, login, logout, changePassword, refreshProfiles, callAdminUsers, updateUserPermissions]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

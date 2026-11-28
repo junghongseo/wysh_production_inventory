@@ -8,6 +8,7 @@ import { canReadRecipeData } from './utils/permissions';
 import { mergeShippingCharts } from './utils/syncMerge';
 import { applyOutbox, mergeQueues } from './utils/outboxQueue';
 import { enqueueSave, flushOutbox, getOutbox, getOutboxCount, subscribeOutbox } from './services/outbox';
+import { createSyncScheduler, shouldPoll } from './utils/syncScheduler';
 
 const { fetchAllRemoteData } = remote;
 
@@ -29,6 +30,31 @@ const deleteMaterialCostFromSupabase = (id) => enqueueSave('materialCost', 'dele
 const pushBannerSettingsToSupabase = tracked(remote.pushBannerSettingsToSupabase);
 
 const WyshContext = createContext();
+
+const DEFAULT_BANNER_SETTINGS = {
+  topBannerText: '평일 오전 10시 이전 주문 시 당일 발송 🚚',
+  tickerBannerText: 'WYSH PRODUCTION & INVENTORY SYSTEM • 카카오톡 채널 추가 시 배송비 무료 쿠폰 증정 [CLICK] • 실시간 차수별 재고 및 출고 관리 가동 중 [SYSTEM ONLINE]',
+  topBannerEnabled: true,
+  tickerBannerEnabled: true
+};
+
+const saveBannerLocally = (settings) => {
+  try {
+    localStorage.setItem('wysh_banner_settings', JSON.stringify(settings));
+  } catch (e) {
+    console.error('Failed to save banner settings to localStorage:', e);
+  }
+};
+
+// 동기화 결과가 지금 화면 값과 같으면 상태를 바꾸지 않는다 (매 동기화마다 화면 전체가 다시 그려지지 않도록)
+const sameJson = (a, b) => {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+};
 
 export const WyshProvider = ({ children }) => {
   // 작업자 기록용: 현재 로그인한 계정 id (콜백 의존성을 늘리지 않도록 ref 로 읽는다)
@@ -54,13 +80,6 @@ export const WyshProvider = ({ children }) => {
   const [pendingSaveCount, setPendingSaveCount] = useState(getOutboxCount);
   useEffect(() => subscribeOutbox(setPendingSaveCount), []);
 
-  const DEFAULT_BANNER_SETTINGS = {
-    topBannerText: '평일 오전 10시 이전 주문 시 당일 발송 🚚',
-    tickerBannerText: 'WYSH PRODUCTION & INVENTORY SYSTEM • 카카오톡 채널 추가 시 배송비 무료 쿠폰 증정 [CLICK] • 실시간 차수별 재고 및 출고 관리 가동 중 [SYSTEM ONLINE]',
-    topBannerEnabled: true,
-    tickerBannerEnabled: true
-  };
-
   const [bannerSettings, setBannerSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('wysh_banner_settings');
@@ -70,34 +89,46 @@ export const WyshProvider = ({ children }) => {
     }
   });
 
-  const updateBannerSettings = (newSettings) => {
+  // 콜백을 고정해 두어야 contextValue 메모이제이션이 효과가 있다 (최신 값은 ref 로 읽는다)
+  const bannerRef = useRef(bannerSettings);
+  bannerRef.current = bannerSettings;
+
+  const updateBannerSettings = useCallback((newSettings) => {
     const updated = {
-      ...bannerSettings,
+      ...bannerRef.current,
       ...newSettings,
       updatedAt: new Date().toISOString()
     };
+    bannerRef.current = updated;
     setBannerSettings(updated);
-    try {
-      localStorage.setItem('wysh_banner_settings', JSON.stringify(updated));
-    } catch (e) {
-      console.error('Failed to save banner settings to localStorage:', e);
-    }
+    saveBannerLocally(updated);
     pushBannerSettingsToSupabase(updated);
-  };
+  }, []);
 
-  const resetBannerSettings = () => {
+  const resetBannerSettings = useCallback(() => {
     const resetObj = {
       ...DEFAULT_BANNER_SETTINGS,
       updatedAt: new Date().toISOString()
     };
+    bannerRef.current = resetObj;
     setBannerSettings(resetObj);
-    try {
-      localStorage.setItem('wysh_banner_settings', JSON.stringify(resetObj));
-    } catch (e) {
-      console.error('Failed to reset banner settings in localStorage:', e);
-    }
+    saveBannerLocally(resetObj);
     pushBannerSettingsToSupabase(resetObj);
-  };
+  }, []);
+
+  // 동기화 결과를 지금 화면 값과 비교하기 위한 최신 상태
+  const stateRef = useRef({});
+  stateRef.current = { products, plans, inventory, calendarNotes, reports, shippingCharts, materialCosts };
+
+  const lastSyncAtRef = useRef(0);
+  const schedulerRef = useRef(null);
+  const runSyncRef = useRef(null);
+
+  // 화면·다른 코드에서 부르는 동기화: 조절기를 거쳐 실행 (이미 실행 중이면 끝난 뒤 한 번 더)
+  const syncFromSupabase = useCallback(
+    () => (schedulerRef.current ? schedulerRef.current.now() : Promise.resolve()),
+    []
+  );
 
   // Initialize data from LocalStorage and start Realtime sync
   useEffect(() => {
@@ -111,54 +142,62 @@ export const WyshProvider = ({ children }) => {
     setMaterialCosts(initialData.materialCosts || []);
     setLoading(false);
 
+    // 동기화는 조절기를 거쳐 한 번에 하나만 실행한다 (StrictMode 에서 effect 가 두 번 돌아도 새로 만든다)
+    const scheduler = createSyncScheduler(() => runSyncRef.current());
+    schedulerRef.current = scheduler;
+
     // Initial sync
-    syncFromSupabase();
+    scheduler.now();
 
-    if (!supabase) return;
+    if (!supabase) {
+      return () => {
+        scheduler.stop();
+        if (schedulerRef.current === scheduler) schedulerRef.current = null;
+      };
+    }
 
-    // Realtime channel subscription for multi-device instant sync (PC <-> Mobile)
-    const channel = supabase.channel('wysh_realtime_db_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'plans' }, () => {
-        syncFromSupabase();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_notes' }, () => {
-        syncFromSupabase();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'reports' }, () => {
-        syncFromSupabase();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'shipping_charts' }, () => {
-        syncFromSupabase();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, () => {
-        syncFromSupabase();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => {
-        syncFromSupabase();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'material_costs' }, () => {
-        syncFromSupabase();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'product_recipes' }, () => {
-        syncFromSupabase();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_settings' }, () => {
-        syncFromSupabase();
-      })
-      .subscribe();
+    // Realtime: 다른 기기의 변경을 바로 받는다. 저장 한 번에 여러 테이블 이벤트가 오므로 잠시 모아서 1회 동기화.
+    let realtimeConnected = false;
+    const channel = supabase.channel('wysh_realtime_db_changes');
+    ['plans', 'calendar_notes', 'reports', 'shipping_charts', 'inventory', 'products', 'material_costs', 'product_recipes', 'app_settings']
+      .forEach(table => {
+        channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => scheduler.soon());
+      });
+    channel.subscribe((status) => {
+      realtimeConnected = status === 'SUBSCRIBED';
+    });
 
-    // 10-second background polling fallback
+    // 주기 동기화: Realtime 이 연결돼 있으면 30초, 끊겼거나 보내지 못한 저장이 있으면 10초. 화면이 숨겨져 있으면 쉰다.
     const intervalId = setInterval(() => {
-      syncFromSupabase();
-    }, 10000);
+      if (shouldPoll({
+        hidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+        realtimeConnected,
+        pendingSaves: getOutboxCount(),
+        msSinceLastSync: Date.now() - lastSyncAtRef.current
+      })) {
+        scheduler.now();
+      }
+    }, 5000);
+
+    // 다시 화면에 띄우거나 인터넷이 다시 연결되면 바로 동기화
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') scheduler.now();
+    };
+    const onOnline = () => scheduler.now();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
 
     return () => {
+      scheduler.stop();
+      if (schedulerRef.current === scheduler) schedulerRef.current = null;
       supabase.removeChannel(channel);
       clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
     };
   }, []);
 
-  const syncFromSupabase = useCallback(async () => {
+  const runSync = useCallback(async () => {
     if (!supabase) {
       setIsDbConnected(false);
       setDbError("Supabase client not initialized (missing environment variables)");
@@ -182,11 +221,8 @@ export const WyshProvider = ({ children }) => {
       if (remoteBannerSettings) {
         setBannerSettings(prev => {
           if (!prev || !prev.updatedAt || (remoteBannerSettings.updatedAt && remoteBannerSettings.updatedAt >= prev.updatedAt)) {
-            try {
-              localStorage.setItem('wysh_banner_settings', JSON.stringify(remoteBannerSettings));
-            } catch (e) {
-              console.error('Failed to sync remote banner settings to localStorage:', e);
-            }
+            if (sameJson(prev, remoteBannerSettings)) return prev;
+            saveBannerLocally(remoteBannerSettings);
             return remoteBannerSettings;
           } else if (isAdminRef.current && prev && prev.updatedAt && remoteBannerSettings.updatedAt && prev.updatedAt > remoteBannerSettings.updatedAt) {
             // 배너는 관리자만 저장할 수 있다
@@ -249,23 +285,23 @@ export const WyshProvider = ({ children }) => {
         materialCosts: finalMaterials
       }, mergeQueues(outboxAtStart, getOutbox()));
 
-      // Save Authoritative Remote State to LocalStorage and React State
-      saveStorageItems('PRODUCTS', merged.products);
-      saveStorageItems('PLANS', merged.plans);
-      saveStorageItems('INVENTORY', merged.inventory);
-      saveStorageItems('CALENDAR_NOTES', merged.calendarNotes);
-      saveStorageItems('REPORTS', merged.reports);
-      saveStorageItems('SHIPPING_CHARTS', merged.shippingCharts);
-      saveStorageItems('MATERIAL_COSTS', merged.materialCosts);
+      // 바뀐 목록만 localStorage 와 화면 상태에 반영한다
+      const current = stateRef.current;
+      [
+        ['products', 'PRODUCTS', setProducts],
+        ['plans', 'PLANS', setPlans],
+        ['inventory', 'INVENTORY', setInventory],
+        ['calendarNotes', 'CALENDAR_NOTES', setCalendarNotes],
+        ['reports', 'REPORTS', setReports],
+        ['shippingCharts', 'SHIPPING_CHARTS', setShippingCharts],
+        ['materialCosts', 'MATERIAL_COSTS', setMaterialCosts]
+      ].forEach(([key, storageKey, setter]) => {
+        if (sameJson(current[key], merged[key])) return;
+        saveStorageItems(storageKey, merged[key]);
+        setter(merged[key]);
+      });
 
-      setProducts(merged.products);
-      setPlans(merged.plans);
-      setInventory(merged.inventory);
-      setCalendarNotes(merged.calendarNotes);
-      setReports(merged.reports);
-      setShippingCharts(merged.shippingCharts);
-      setMaterialCosts(merged.materialCosts);
-
+      lastSyncAtRef.current = Date.now();
       setIsDbConnected(true);
       setDbError(null);
     } catch (e) {
@@ -274,6 +310,8 @@ export const WyshProvider = ({ children }) => {
       setDbError(e.message || "Failed to sync with database");
     }
   }, []);
+
+  runSyncRef.current = runSync;
 
   // 배합 데이터 권한이 바뀌면(관리자가 권한 변경) 바로 다시 받아 화면에 반영한다
   const canReadRecipesNow = canReadRecipeData(profile);

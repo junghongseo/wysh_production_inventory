@@ -1,3 +1,5 @@
+import { resolveProductCategory } from '../utils/productCategory';
+
 const STORAGE_KEYS = {
   PRODUCTS: 'wysh_products',
   PLANS: 'wysh_plans',
@@ -33,14 +35,12 @@ export const loadInitialLocalStorageData = () => {
 
   // Backward compatibility check for products
   localProducts.forEach(p => {
-    if (p.isSubIngredient === undefined) {
-      p.isSubIngredient = p.category === 'sub_ingredient' || (p.name && (p.name.includes('페이스트') || p.name.includes('부재료') || p.name.includes('라즈베리(수율')));
-    }
-    if (p.isFlavor === undefined) {
-      p.isFlavor = !p.isSubIngredient && (p.id === 'prod-2' || p.id === 'prod-3' || (p.name && (p.name.includes('블랙카카오') || p.name.includes('피스타치오') || p.name.includes('블루베리') || p.name.includes('딸기'))));
-    }
-    if (p.category === undefined) {
-      p.category = p.isSubIngredient ? 'sub_ingredient' : (p.isFlavor ? 'flavor' : 'plain');
+    // 예전 캐시에 분류 필드가 비어 있으면 category / isFlavor 로만 채운다 (이름으로 추측하지 않음)
+    if (p.isSubIngredient === undefined || p.isFlavor === undefined || p.category === undefined) {
+      const resolved = resolveProductCategory(p);
+      p.category = resolved.category;
+      p.isFlavor = resolved.isFlavor;
+      p.isSubIngredient = resolved.isSubIngredient;
     }
     if (p.baseProductId === undefined) {
       p.baseProductId = null;

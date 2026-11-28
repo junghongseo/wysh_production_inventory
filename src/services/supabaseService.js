@@ -1,6 +1,7 @@
 import { supabase } from '../supabaseClient';
 import { recordPushFailure } from './pushTracker';
 import { isRetryableError } from '../utils/outboxQueue';
+import { resolveProductCategory } from '../utils/productCategory';
 
 // 작업자 기록 컬럼: 값이 있을 때만 보낸다 (과거 기록의 NULL 유지)
 const attributionColumns = (record) => {
@@ -58,14 +59,30 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
 
   console.log("Supabase Client detected. Syncing remote database state...");
 
-  const { data: remoteProducts, error: errProducts } = await supabase.from('products').select('*');
+  // 모든 테이블을 한꺼번에(병렬로) 요청한다. 결과 처리는 아래에서 테이블별로 예전과 같은 규칙으로 한다.
+  const safeQuery = (query) => Promise.resolve(query).catch(error => ({ data: null, error }));
+  const [
+    productsRes, recipesRes, plansRes, inventoryRes, notesRes, bannerRes, reportsRes, chartsRes, materialsRes
+  ] = await Promise.all([
+    safeQuery(supabase.from('products').select('*')),
+    canReadRecipes ? safeQuery(supabase.from('product_recipes').select('*')) : Promise.resolve(null),
+    safeQuery(supabase.from('plans').select('*')),
+    safeQuery(supabase.from('inventory').select('*')),
+    safeQuery(supabase.from('calendar_notes').select('*')),
+    safeQuery(supabase.from('app_settings').select('value').eq('key', 'banner').maybeSingle()),
+    safeQuery(supabase.from('reports').select('*')),
+    safeQuery(supabase.from('shipping_charts').select('*')),
+    safeQuery(supabase.from('material_costs').select('*'))
+  ]);
+
+  const { data: remoteProducts, error: errProducts } = productsRes;
   if (errProducts) throw errProducts;
 
   // 배합 데이터는 product_recipes 에서 읽는다 (권한 없는 사람에게는 RLS 가 빈 결과를 준다).
   // 테이블이 아직 없으면(2-A 마이그레이션 전) products 의 기존 컬럼을 쓴다.
   let recipesById = null;
   if (canReadRecipes) {
-    const { data: remoteRecipes, error: errRecipes } = await supabase.from('product_recipes').select('*');
+    const { data: remoteRecipes, error: errRecipes } = recipesRes;
     if (errRecipes) {
       if (!isMissingTableError(errRecipes)) throw errRecipes;
     } else {
@@ -73,10 +90,10 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
     }
   }
 
-  const { data: remotePlans, error: errPlans } = await supabase.from('plans').select('*');
+  const { data: remotePlans, error: errPlans } = plansRes;
   if (errPlans) throw errPlans;
 
-  const { data: remoteInventory, error: errInventory } = await supabase.from('inventory').select('*');
+  const { data: remoteInventory, error: errInventory } = inventoryRes;
   if (errInventory) throw errInventory;
 
   // 보조 테이블 조회가 실패하면 null 을 돌려준다 → WyshContext 가 로컬 값을 그대로 유지한다
@@ -84,7 +101,7 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
   let mappedCalendarNotes = null;
   let remoteBannerSettings = null;
   try {
-    const { data: remoteNotes, error: errNotes } = await supabase.from('calendar_notes').select('*');
+    const { data: remoteNotes, error: errNotes } = notesRes;
     if (errNotes) {
       console.warn("Supabase Fetch Warn: calendar_notes query failed, maybe table is not created yet.", errNotes);
     } else if (remoteNotes) {
@@ -112,11 +129,7 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
 
   // 배너 설정은 app_settings 가 기준. 테이블이 없거나 값이 없으면 위의 calendar_notes 값을 쓴다.
   try {
-    const { data: bannerRow, error: errBanner } = await supabase
-      .from('app_settings')
-      .select('value')
-      .eq('key', 'banner')
-      .maybeSingle();
+    const { data: bannerRow, error: errBanner } = bannerRes;
     if (errBanner) {
       if (!isMissingTableError(errBanner)) console.warn("Supabase Fetch Warn: app_settings query failed.", errBanner);
     } else if (bannerRow?.value) {
@@ -128,7 +141,7 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
 
   let mappedReports = null;
   try {
-    const { data: remoteReports, error: errReports } = await supabase.from('reports').select('*');
+    const { data: remoteReports, error: errReports } = reportsRes;
     if (errReports) {
       console.warn("Supabase Fetch Warn: reports query failed, maybe table is not created yet.", errReports);
     } else if (remoteReports) {
@@ -159,7 +172,7 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
 
   let mappedShippingCharts = null;
   try {
-    const { data: remoteCharts, error: errCharts } = await supabase.from('shipping_charts').select('*');
+    const { data: remoteCharts, error: errCharts } = chartsRes;
     if (errCharts) {
       console.warn("Supabase Fetch Warn: shipping_charts query failed, table might not exist yet.", errCharts);
     } else if (remoteCharts) {
@@ -180,7 +193,7 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
 
   let mappedMaterialCosts = null;
   try {
-    const { data: remoteMaterials, error: errMaterials } = await supabase.from('material_costs').select('*');
+    const { data: remoteMaterials, error: errMaterials } = materialsRes;
     if (errMaterials) {
       console.warn("Supabase Fetch Warn: material_costs query failed, table might not exist yet.", errMaterials);
     } else if (remoteMaterials) {
@@ -205,13 +218,9 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
   console.log("Supabase Fetch: Successfully pulled data from Cloud DB.");
 
   const mappedProducts = remoteProducts.map(p => {
-    const isSubIngredientVal = p.category === 'sub_ingredient' || p.is_sub_ingredient === true
-      || (p.name && (p.name.includes('페이스트') || p.name.includes('부재료') || p.name.includes('라즈베리(수율')));
-
-    const isFlavorVal = !isSubIngredientVal && (p.is_flavor !== undefined && p.is_flavor !== null 
-      ? p.is_flavor 
-      : (p.id === 'prod-2' || p.id === 'prod-3' || (p.name && (p.name.includes('블랙카카오') || p.name.includes('피스타치오') || p.name.includes('블루베리') || p.name.includes('딸기')))));
-    const categoryVal = p.category || (isSubIngredientVal ? 'sub_ingredient' : (isFlavorVal ? 'flavor' : 'plain'));
+    // 분류는 DB 의 category(없으면 is_flavor) 로만 정한다. 제품 이름으로 추측하지 않는다.
+    const { category: categoryVal, isFlavor: isFlavorVal, isSubIngredient: isSubIngredientVal } =
+      resolveProductCategory({ category: p.category, isFlavor: p.is_flavor, isSubIngredient: p.is_sub_ingredient });
     const baseProdIdVal = p.base_product_id !== undefined ? p.base_product_id : null;
 
     // 배합 필드: 권한 없음 → 비움, product_recipes 있음 → 그 값(없으면 products 기존 값), 테이블 없음 → products 기존 값
