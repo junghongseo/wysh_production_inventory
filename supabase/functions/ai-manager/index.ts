@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { filterAiContext, CONTEXT_WINDOW_DAYS } from "./contextFilter.js";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -131,29 +132,39 @@ serve(async (req) => {
     const dayOfWeekFormatter = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', weekday: 'short' });
     const dayOfWeek = dayOfWeekFormatter.format(now); // e.g. "토"
 
+    // 최근 기간 + 진행 중인 계획만 보내고 쓰지 않는 필드를 빼서 프롬프트 크기를 제한한다
+    const { data: ctx, cutoff } = filterAiContext(
+      { products, plans, inventory, reports, events, calendarNotes },
+      todayStr
+    );
+
     const contextSummary = `
 [기준 시각: 대한민국 표준시 (KST, UTC+9)]
 - 현재 실시간 한국 시각: ${fullKstStr}
 - 오늘 날짜: ${todayStr} (${dayOfWeek}요일)
 - 어제 날짜: ${yesterdayStr}
 
+[데이터 범위]
+- 아래 데이터는 최근 ${CONTEXT_WINDOW_DAYS}일(${cutoff} 이후) 기록과 아직 진행 중인 생산 계획만 포함합니다.
+- 그보다 오래된 기간을 물으면, 그 기간의 기록은 받지 못했다고 먼저 알려 주세요.
+
 [제품 목록 및 레시피/배합표]
-${JSON.stringify(products || [])}
+${JSON.stringify(ctx.products || [])}
 
 [현재 생산 계획]
-${JSON.stringify(plans || [])}
+${JSON.stringify(ctx.plans || [])}
 
 [현재 재고 상태 및 출고 이력 (outflowHistory 내역 포함)]
-${JSON.stringify(inventory || [])}
+${JSON.stringify(ctx.inventory || [])}
 
 [작업 리포트 (발효 및 유청분리 기록)]
-${JSON.stringify(reports || [])}
+${JSON.stringify(ctx.reports || [])}
 
 [등록된 주요 이벤트/드랍 출시 일정]
-${JSON.stringify(events || [])}
+${JSON.stringify(ctx.events || [])}
 
 [달력 메모 및 일정 노트]
-${JSON.stringify(calendarNotes || [])}
+${JSON.stringify(ctx.calendarNotes || [])}
     `.trim();
 
     const systemInstruction = `
@@ -304,6 +315,7 @@ ${JSON.stringify(calendarNotes || [])}
     if (geminiData.candidates?.[0]?.finishReason === 'MAX_TOKENS') {
       replyText += "\n\n⚠️ 답변이 길어 중간에 잘렸습니다. 기간이나 제품을 나눠서 다시 질문해 주세요.";
     }
+    console.log(`ai-manager context_chars=${contextSummary.length} cutoff=${cutoff}`);
     console.log(`ai-manager model=${usedModel} finish=${geminiData.candidates?.[0]?.finishReason} usage=${JSON.stringify(geminiData.usageMetadata || {})}`);
 
     // sessionId가 없는 레거시 호출일 때만 서버에서 직접 기록 (클라이언트에서 sessionId와 함께 저장하므로 중복 방지)
