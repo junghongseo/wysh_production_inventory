@@ -5,6 +5,7 @@
  * UI 상태나 외부 부작용(Side Effects) 없이, 입력된 계획(plan)과 제품(products) 데이터를 기반으로
  * 원재료 소요량, 20개 단위 배합, 반제품 배합, 베이스 요거트 합산 배합 등을 엄밀하게 계산합니다.
  */
+import { findBaseIngredient } from './baseYogurt.js';
 
 /**
  * 투입 중량(g) 표시 포맷팅
@@ -175,16 +176,7 @@ export const computeStandardYogurtRecipe = (plan, products = []) => {
     let detailsRemainderQty = null;
 
     if (product.isFlavor) {
-      let baseIng = null;
-      if (product.baseProductId) {
-        const linkedBase = products.find(p => p.id === product.baseProductId);
-        if (linkedBase) {
-          baseIng = product.ingredients?.find(ing => ing.name === linkedBase.name || ing.name.includes(linkedBase.name));
-        }
-      }
-      if (!baseIng) {
-        baseIng = product.ingredients?.find(ing => ing.name.includes('위시그릭') || ing.name.includes('플레인')) || product.ingredients?.[0];
-      }
+      const baseIng = findBaseIngredient(product, products);
       const baseRatio = baseIng ? (Number(baseIng.ratio) || 70) : 70;
       baseYogurtNeededG = itemInputWeightG * (baseRatio / 100);
 

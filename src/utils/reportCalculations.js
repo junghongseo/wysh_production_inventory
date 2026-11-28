@@ -1,6 +1,7 @@
 // Pure calculation helpers for ReportsView (발효 / 유청분리 / 병입 / 관능검사 리포트)
 
 import { formatYmd } from './date.js';
+import { getBaseRatio, resolveBaseProduct } from './baseYogurt.js';
 
 // Seed historical pH measurements for Wish Greek (위시그릭)
 export const WISH_GREEK_SEED_PH_DATA = [
@@ -38,12 +39,6 @@ const getPlanItems = (plan) => (
     ? plan.items
     : [{ productId: plan.productId, totalQty: plan.totalQty }]
 );
-
-// Ratio (%) of base yogurt contained in a flavor product (default 70%)
-const getFlavorBaseRatio = (prod) => {
-  const baseIng = prod.ingredients?.find(ing => ing.name.includes('위시그릭') || ing.name.includes('플레인')) || prod.ingredients?.[0];
-  return baseIng ? baseIng.ratio : 70;
-};
 
 // 1. Filtered plans for dropdown according to production pipeline stages
 export const getAvailablePlans = ({ plans, reports, activeReportType, isEditing, selectedPlanId }) => {
@@ -186,28 +181,7 @@ export const computePlanDetails = (selectedPlanId, plans, products) => {
 
   const planItems = getPlanItems(plan);
 
-  let baseProduct = planItems.map(it => products.find(p => p.id === it.productId)).find(p => p && !p.isFlavor);
-
-  if (!baseProduct) {
-    const flavorItem = planItems.map(it => products.find(p => p.id === it.productId)).find(p => p && p.isFlavor && p.baseProductId);
-    if (flavorItem) {
-      baseProduct = products.find(p => p.id === flavorItem.baseProductId);
-    }
-  }
-
-  if (!baseProduct) {
-    const flavorItem = planItems.map(it => products.find(p => p.id === it.productId)).find(p => p && p.isFlavor);
-    if (flavorItem) {
-      const firstIngName = flavorItem.ingredients?.[0]?.name;
-      if (firstIngName) {
-        baseProduct = products.find(p => p.name.includes(firstIngName) || firstIngName.includes(p.name));
-      }
-    }
-  }
-
-  if (!baseProduct) {
-    baseProduct = products.find(p => !p.isFlavor) || products[0];
-  }
+  const baseProduct = resolveBaseProduct(planItems.map(it => products.find(p => p.id === it.productId)), products);
 
   const product = baseProduct;
   if (!product) return null;
@@ -222,7 +196,7 @@ export const computePlanDetails = (selectedPlanId, plans, products) => {
     const itemInputWeightG = itemTotalWeightG / ((itemProd.yield || 100) / 100);
 
     if (itemProd.isFlavor) {
-      totalBaseYogurtG += itemInputWeightG * (getFlavorBaseRatio(itemProd) / 100);
+      totalBaseYogurtG += itemInputWeightG * (getBaseRatio(itemProd, products) / 100);
     } else {
       totalBaseYogurtG += itemTotalWeightG;
     }
@@ -370,7 +344,7 @@ export const getItemExpiryDate = (item, plan, prod) => {
 };
 
 // Bottled weight converted to base yogurt weight (flavor products contain only a ratio of base yogurt)
-const toBaseYogurtG = (prod, totalG) => (prod.isFlavor ? totalG * (getFlavorBaseRatio(prod) / 100) : totalG);
+const toBaseYogurtG = (prod, totalG, products) => (prod.isFlavor ? totalG * (getBaseRatio(prod, products) / 100) : totalG);
 
 // Real-time calculations for Bottling Report (Single & 2-Item Parallel Plans)
 export const computeBottlingCalculations = (selectedPlanDetails, products, inputs) => {
@@ -392,7 +366,7 @@ export const computeBottlingCalculations = (selectedPlanDetails, products, input
     const totalBottledWeightG = (count * unitWeightG) + remainsG;
 
     // Base Yogurt weight calculation if actualProd is a flavor product
-    const baseYogurtWeightG = toBaseYogurtG(actualProd, totalBottledWeightG);
+    const baseYogurtWeightG = toBaseYogurtG(actualProd, totalBottledWeightG, products);
 
     // Target yield is ALWAYS the base product target yield
     const targetYield = baseProduct?.yield || product?.yield || 28;
@@ -437,8 +411,8 @@ export const computeBottlingCalculations = (selectedPlanDetails, products, input
   const item1TotalG = (count1 * unitWeight1G) + remains1G;
   const item2TotalG = (count2 * unitWeight2G) + remains2G;
 
-  const item1BaseYogurtG = toBaseYogurtG(prod1, item1TotalG);
-  const item2BaseYogurtG = toBaseYogurtG(prod2, item2TotalG);
+  const item1BaseYogurtG = toBaseYogurtG(prod1, item1TotalG, products);
+  const item2BaseYogurtG = toBaseYogurtG(prod2, item2TotalG, products);
 
   const totalCombinedBaseYogurtG = item1BaseYogurtG + item2BaseYogurtG;
   const targetYield = baseProduct?.yield || 28;

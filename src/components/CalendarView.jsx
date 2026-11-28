@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { useWysh } from '../WyshContext';
 import { formatYmd, getTodayStr, addDays } from '../utils/date';
+import { getBaseRatio, resolveBaseProduct, baseYogurtToMilkLiters } from '../utils/baseYogurt';
 import { useAuth } from '../AuthContext';
 import { calculateItemStock } from '../utils/stockUtils';
 import useIsMobile from '../hooks/useIsMobile';
@@ -335,9 +336,7 @@ const CalendarView = ({
           if (prod.isFlavor) {
             const flavorYield = prod.yield || 100;
             const inputWeightG = itemTotalWeightG / (flavorYield / 100);
-            const baseIng = prod.ingredients?.find(i => i.name.includes('위시그릭') || i.name.includes('플레인')) || prod.ingredients?.[0];
-            const baseRatio = baseIng ? baseIng.ratio : 70;
-            totalBaseYogurtG += inputWeightG * (baseRatio / 100);
+            totalBaseYogurtG += inputWeightG * (getBaseRatio(prod, products) / 100);
           } else {
             totalBaseYogurtG += itemTotalWeightG;
           }
@@ -345,28 +344,8 @@ const CalendarView = ({
       });
 
       if (totalBaseYogurtG > 0) {
-        let baseProduct = itemDetails.map(d => d.prod).find(p => p && !p.isFlavor);
-        if (!baseProduct) {
-          const flavorItem = itemDetails.find(d => d.prod && d.prod.isFlavor && d.prod.baseProductId);
-          if (flavorItem) {
-            baseProduct = products.find(p => p.id === flavorItem.prod.baseProductId);
-          }
-        }
-        if (!baseProduct) {
-          const flavorItem = itemDetails.find(d => d.prod && d.prod.isFlavor);
-          if (flavorItem) {
-            const firstIngName = flavorItem.prod.ingredients?.[0]?.name;
-            if (firstIngName) {
-              baseProduct = products.find(p => p.name.includes(firstIngName) || firstIngName.includes(p.name));
-            }
-          }
-        }
-        if (!baseProduct) {
-          baseProduct = products.find(p => !p.isFlavor) || products[0];
-        }
-
-        const baseYield = baseProduct ? (baseProduct.yield || 28) : 28;
-        calculatedTotalVolumeL = (totalBaseYogurtG / (baseYield / 100)) / 1000;
+        const baseProduct = resolveBaseProduct(itemDetails.map(d => d.prod), products);
+        calculatedTotalVolumeL = baseYogurtToMilkLiters(totalBaseYogurtG, baseProduct);
       }
     }
 
