@@ -1,5 +1,7 @@
 // Pure calculation helpers for ReportsView (발효 / 유청분리 / 병입 / 관능검사 리포트)
 
+import { formatYmd } from './date.js';
+
 // Seed historical pH measurements for Wish Greek (위시그릭)
 export const WISH_GREEK_SEED_PH_DATA = [
   4.47, 4.46, 4.51, 4.42, 4.58, 4.51, 4.41, 4.36, 4.61, 4.42,
@@ -29,13 +31,6 @@ const MUD_GREEK_PH_CONFIG = {
   maxScale: 4.50,
   seedData: MUD_GREEK_SEED_PH_DATA,
   defaultAvg: 4.28
-};
-
-const formatYmd = (d) => {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const dayStr = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${dayStr}`;
 };
 
 const getPlanItems = (plan) => (

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useWysh } from '../../WyshContext';
+import { getTodayStr, addDays as dateAddDays } from '../../utils/date';
 
 const PlanRegistrationModal = ({ 
   isOpen, 
@@ -13,20 +14,6 @@ const PlanRegistrationModal = ({
   onRequestSubPlanModal
 }) => {
   const { plans, products, addPlan, updatePlan } = useWysh();
-
-  // Local-time safe YYYY-MM-DD helper
-  const getTodayStr = () => {
-    const today = new Date();
-    const offset = today.getTimezoneOffset() * 60000;
-    return new Date(today.getTime() - offset).toISOString().split('T')[0];
-  };
-
-  const dateAddDays = (dateStr, days) => {
-    if (!dateStr) return '';
-    const d = new Date(dateStr + 'T00:00:00');
-    d.setDate(d.getDate() + days);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  };
 
   // Main plan category: 'yogurt' | 'sub_ingredient'
   const [planType, setPlanType] = useState('yogurt');

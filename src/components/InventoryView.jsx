@@ -2,6 +2,7 @@ import React, { useState, useMemo, useCallback } from 'react';
 import { useWysh } from '../WyshContext';
 import { useAuth } from '../AuthContext';
 import { calculateItemStock } from '../utils/stockUtils';
+import { getTodayStr, addDays } from '../utils/date';
 import useIsMobile from '../hooks/useIsMobile';
 import InventoryCardList from './inventory/InventoryCardList';
 
@@ -32,12 +33,7 @@ const InventoryView = ({ onDeleteHistory, onOpenMemoModal }) => {
   const HISTORY_DAYS_STEP = 30;
   const [historyDays, setHistoryDays] = useState(HISTORY_DAYS_STEP);
 
-  // Local-time safe today string
-  const todayStr = useMemo(() => {
-    const today = new Date();
-    const offset = today.getTimezoneOffset() * 60000;
-    return new Date(today.getTime() - offset).toISOString().split('T')[0];
-  }, []);
+  const todayStr = useMemo(() => getTodayStr(), []);
 
   // Filter plans whose shipping limit has not passed AND bottling has completed (strictly for drop-down selection)
   const activePlans = useMemo(() => {
@@ -66,16 +62,6 @@ const InventoryView = ({ onDeleteHistory, onOpenMemoModal }) => {
       setOutflowDate(todayStr);
     }
   }, [todayStr]);
-
-  const dateAddDays = (dateStr, days) => {
-    if (!dateStr) return '';
-    const d = new Date(dateStr + 'T00:00:00');
-    d.setDate(d.getDate() + days);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
 
   // Compute stats for all sub-plans/items in the system
   const allInventoryData = useMemo(() => {
@@ -107,8 +93,8 @@ const InventoryView = ({ onDeleteHistory, onOpenMemoModal }) => {
         const subKey = `${plan.id}::${it.productId}`;
 
         const itemBotDate = it.bottlingDate || plan.bottlingDate;
-        const shippingLimit = it.shippingLimit || (itemBotDate ? dateAddDays(itemBotDate, prod ? (prod.shippingLimitDays ?? 7) : 7) : plan.shippingLimit);
-        const expiryDate = it.expiryDate || (itemBotDate ? dateAddDays(itemBotDate, prod ? (prod.expiryDays ?? 22) : 22) : plan.expiryDate);
+        const shippingLimit = it.shippingLimit || (itemBotDate ? addDays(itemBotDate, prod ? (prod.shippingLimitDays ?? 7) : 7) : plan.shippingLimit);
+        const expiryDate = it.expiryDate || (itemBotDate ? addDays(itemBotDate, prod ? (prod.expiryDays ?? 22) : 22) : plan.expiryDate);
 
         const { plannedQty, itemActualQty, currentStock, isReportConfirmed } = calculateItemStock(plan, it, planItems, invRecord, reports);
 
@@ -211,9 +197,7 @@ const InventoryView = ({ onDeleteHistory, onOpenMemoModal }) => {
 
   // History range slice: recent `historyDays` days (all records when a specific batch is selected)
   const historyCutoffStr = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - historyDays);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return addDays(getTodayStr(), -historyDays);
   }, [historyDays]);
 
   const visibleOutflowHistory = useMemo(() => {

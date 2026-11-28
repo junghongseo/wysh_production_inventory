@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { useWysh } from '../WyshContext';
+import { formatYmd, getTodayStr, addDays } from '../utils/date';
 import { useAuth } from '../AuthContext';
 import { calculateItemStock } from '../utils/stockUtils';
 import useIsMobile from '../hooks/useIsMobile';
@@ -13,21 +14,6 @@ export const getEventColor = (prod, prodName, planIdx) => {
   if (prodName.includes('머드') && (!color || color === 'blue')) return 'black';
   if (prodName.includes('위시') && (!color || color === 'black')) return 'blue';
   return color || EVENT_COLORS[planIdx % EVENT_COLORS.length];
-};
-
-// Local-time safe YYYY-MM-DD formatter
-const formatDate = (date) => {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
-// Safe add days to date string
-const addDays = (dateStr, days) => {
-  const d = new Date(dateStr + 'T00:00:00');
-  d.setDate(d.getDate() + days);
-  return formatDate(d);
 };
 
 const CalendarView = ({ 
@@ -123,14 +109,14 @@ const CalendarView = ({
 
       cells.push({
         date: cellDate,
-        dateStr: formatDate(cellDate),
+        dateStr: formatYmd(cellDate),
         isCurrentMonth
       });
     }
     return cells;
   }, [year, month]);
 
-  const todayStr = useMemo(() => formatDate(new Date()), []);
+  const todayStr = useMemo(() => getTodayStr(), []);
 
   // Calculate layout slot indices to prevent overlapping plan blocks from snapping vertical positions
   const planSlots = useMemo(() => {
