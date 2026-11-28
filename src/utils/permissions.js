@@ -11,7 +11,8 @@ export const MENU_PERMISSIONS = [
   { key: 'menu.inventory', label: '재고', description: '재고 보기, 출고 등록(미검증)', tab: 'inventory-view' },
   { key: 'menu.reports', label: '보고서', description: '보기, 작성, 관능 보고서 확인', tab: 'reports-view' },
   { key: 'menu.orders', label: '주문 정리 및 분석', description: '주문 파일 정리·분석', tab: 'order-view' },
-  { key: 'menu.recipes', label: '제품 및 레시피 설정', description: '제품·배합표 편집', tab: 'recipes-view' }
+  { key: 'menu.recipes', label: '제품 및 레시피 설정', description: '제품·배합표 편집', tab: 'recipes-view' },
+  { key: 'menu.ledger', label: '원료 수불부', description: '수불부 보기, 입고 등록, 사용량 확정', tab: 'ledger-view' }
 ];
 
 // 기능 권한 (parent 메뉴 권한이 함께 있어야 유효)
@@ -22,6 +23,7 @@ export const FEATURE_PERMISSIONS = [
   { key: 'inventory.verify', parent: 'menu.inventory', label: '출고 검증 및 취소', description: '출고 검증, 출고 취소, 출고 메모 수정' },
   { key: 'reports.confirm', parent: 'menu.reports', label: '보고서 확인 처리', description: '관능 보고서 외 전체 보고서 확인' },
   { key: 'recipes.cost', parent: 'menu.recipes', label: '원가 보기', description: '원가, 원가율, 원재료 단가표' },
+  { key: 'ledger.adjust', parent: 'menu.ledger', label: '수불부 정정·조정', description: '정정·취소, 실사 조정, 기초 재고 입력' },
   { key: 'ai.manager', parent: null, label: 'AI 매니저', description: 'AI 생산 매니저 채팅' }
 ];
 
