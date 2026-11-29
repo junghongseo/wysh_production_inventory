@@ -4,19 +4,64 @@
 import React, { useCallback, useMemo } from 'react';
 import { useAuth } from '../../AuthContext';
 import { useWysh } from '../../WyshContext';
-import { suggestUsageFor } from '../../utils/materialLedger';
+import { suggestUsageFor, shippingUsagePlan, isShippingPlanId, SHIPPING_PLAN_PREFIX } from '../../utils/materialLedger';
+import { suggestShippingUsage } from '../../utils/shippingPackaging';
 import { usageSuggestSource } from '../../utils/permissions';
 import { fetchUsageSuggestion } from '../../services/supabaseService';
 import UsageConfirmModal from './UsageConfirmModal';
+import useShippingPackData from './useShippingPackData';
 
 const TITLES = {
   fermentation: '발효 리포트 · 원료 사용 확정',
   bottling: '병입 리포트 · 부자재 사용 확정',
-  semi: '반제품 생산 · 원료 사용 확정'
+  semi: '반제품 생산 · 원료 사용 확정',
+  shipping: '출고표 · 포장재 사용 확정'
 };
 
-/** target: { planId, source: 'fermentation' | 'bottling' | 'semi', reportId? } | null */
+/**
+ * target: { planId, source: 'fermentation' | 'bottling' | 'semi', reportId? }
+ *       | { planId: 'shipping:날짜', source: 'shipping', chartDate } | null
+ */
 export default function UsageConfirmLauncher({ target, onClose }) {
+  if (target?.source === 'shipping') return <ShippingUsageLauncher target={target} onClose={onClose} />;
+  return <ProductionUsageLauncher target={target} onClose={onClose} />;
+}
+
+/**
+ * 출고표 포장재 (설계 문서 5장, 8장 3단계 PR I). 계산에 배합이 필요 없어 늘 앱에서 계산한다(서버 함수 없음).
+ * 출고표는 주문 권한자만 읽으므로 주문 + 수불부 권한자만 연다.
+ */
+function ShippingUsageLauncher({ target, onClose }) {
+  const { can } = useAuth();
+  const { shippingCharts } = useWysh();
+  const allowed = can('menu.ledger') && can('menu.orders');
+  const chartDate = target.chartDate || (isShippingPlanId(target.planId) ? target.planId.slice(SHIPPING_PLAN_PREFIX.length) : '');
+  const chart = useMemo(() => shippingCharts.find(c => c.date === chartDate) || null, [shippingCharts, chartDate]);
+  const plan = useMemo(() => shippingUsagePlan(chart), [chart]);
+  const pack = useShippingPackData({ enabled: allowed });
+  const suggest = useCallback(
+    (catalog) => suggestShippingUsage(chart, { boxRules: pack.rules, mappings: pack.mappings, catalog }),
+    [chart, pack.rules, pack.mappings]
+  );
+  if (!allowed || !plan) return null;
+  return (
+    <UsageConfirmModal
+      key={plan.id}
+      isOpen
+      onClose={onClose}
+      plan={plan}
+      planLabel={plan.name}
+      source="shipping"
+      sourceId={chart.date}
+      defaultDate={chart.date}
+      suggest={suggest}
+      suggestPending={!pack.loaded && !pack.error}
+      title={TITLES.shipping}
+    />
+  );
+}
+
+function ProductionUsageLauncher({ target, onClose }) {
   const { profile } = useAuth();
   const { plans, products, reports } = useWysh();
   const suggestSource = usageSuggestSource(profile);

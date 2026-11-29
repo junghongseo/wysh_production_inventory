@@ -1,18 +1,68 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { useWysh } from '../WyshContext';
+import { useAuth } from '../AuthContext';
 import { getLocalTodayStr } from '../utils/shippingChartUtils';
+import { shippingPlanId, usageStatus } from '../utils/materialLedger';
+import { unmappedOrderNames, buildMappings } from '../utils/shippingPackaging';
 import OrderUploadSection from './orders/OrderUploadSection';
 import DailyChartViewerSection from './orders/DailyChartViewerSection';
 import ShipmentAnalyticsSection from './orders/ShipmentAnalyticsSection';
+import OrderItemMappingPrompt from './orders/OrderItemMappingPrompt';
+import UsageConfirmLauncher from './ledger/UsageConfirmLauncher';
+import useShippingPackData from './ledger/useShippingPackData';
+import { useLedgerStatus } from './ledger/ledgerStatusStore';
 
 const OrderView = () => {
-  const { shippingCharts, saveShippingChart, deleteShippingChart } = useWysh();
+  const { shippingCharts, saveShippingChart, deleteShippingChart, products } = useWysh();
+  const { can, user } = useAuth();
+  // 출고 포장재 확정은 주문 + 수불부 권한자만 (설계 문서 5장). 이 탭에 들어왔으면 주문 권한은 있다.
+  const canConfirmPacking = can('menu.ledger');
 
   // Local-time safe today string
   const todayStr = useMemo(() => getLocalTodayStr(), []);
 
   // Section 2 (Daily Viewer) selected date — also set by Section 1 after reflecting a chart
   const [selectedViewDate, setSelectedViewDate] = useState(todayStr);
+
+  // 3단계: 주문 상품명 연결표, 수불부 시작일·확정 기록
+  const pack = useShippingPackData();
+  const ledger = useLedgerStatus(canConfirmPacking);
+  const [mappingPrompt, setMappingPrompt] = useState(null); // { names, chart, resolve }
+  const [packingTarget, setPackingTarget] = useState(null);
+
+  // 저장 직후 포장재 확정 화면: 수불부 시작일 이후·오늘까지의 출고표이고 아직 다 확정하지 않았을 때
+  const openPackingConfirm = useCallback((chart) => {
+    if (!canConfirmPacking || !chart?.date || chart.date > todayStr) return;
+    if (ledger.loaded) {
+      if (!ledger.startDate || chart.date < ledger.startDate) return;
+      if (usageStatus(shippingPlanId(chart.date), 'shipping', ledger.confirmations).state === 'done') return;
+    }
+    setPackingTarget({ planId: shippingPlanId(chart.date), source: 'shipping', chartDate: chart.date });
+  }, [canConfirmPacking, todayStr, ledger]);
+
+  const finishSave = useCallback((chart) => {
+    saveShippingChart(chart);
+    openPackingConfirm(chart);
+  }, [saveShippingChart, openPackingConfirm]);
+
+  /** 영역 1의 "공식 출고표로 반영하기": 연결표에 없는 상품명이 있으면 먼저 묻는다. 저장했으면 true */
+  const handleSaveNewChart = useCallback((chart) => new Promise(resolve => {
+    const names = pack.loaded && !pack.missing.mappings ? unmappedOrderNames(chart.results, pack.mappings) : [];
+    if (names.length === 0) {
+      finishSave(chart);
+      resolve(true);
+      return;
+    }
+    setMappingPrompt({ names, chart, resolve });
+  }), [pack.loaded, pack.missing.mappings, pack.mappings, finishSave]);
+
+  const closePrompt = (save, forms = null) => {
+    const { chart, resolve } = mappingPrompt;
+    setMappingPrompt(null);
+    if (forms) pack.saveMappings(buildMappings(forms, { userId: user?.id || null }));
+    if (save) finishSave(chart);
+    resolve(save);
+  };
 
   return (
     <div className="inventory-layout" style={{ width: '100%', maxWidth: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -30,7 +80,7 @@ const OrderView = () => {
         <OrderUploadSection
           todayStr={todayStr}
           shippingCharts={shippingCharts}
-          saveShippingChart={saveShippingChart}
+          saveShippingChart={handleSaveNewChart}
           onReflected={setSelectedViewDate}
         />
 
@@ -46,6 +96,16 @@ const OrderView = () => {
       {/* 하단 1열 전폭 레이아웃 (영역 3: 출고 동향 & 수량별 비중 분석 차트) */}
       <ShipmentAnalyticsSection shippingCharts={shippingCharts} />
 
+      {mappingPrompt && (
+        <OrderItemMappingPrompt
+          names={mappingPrompt.names}
+          products={products}
+          onSubmit={(forms) => closePrompt(true, forms)}
+          onSkip={() => closePrompt(true)}
+          onCancel={() => closePrompt(false)}
+        />
+      )}
+      <UsageConfirmLauncher target={packingTarget} onClose={() => setPackingTarget(null)} />
     </div>
   );
 };

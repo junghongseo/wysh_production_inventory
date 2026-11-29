@@ -752,3 +752,14 @@ export const fetchOrderItemMappings = async () => {
   }
   return { rows: data || [], missing: false };
 };
+
+/** 주문 상품명 연결 저장 (같은 상품명은 덮어쓴다). 쓰기는 주문 권한 */
+export const pushOrderItemMapping = async (row) => {
+  if (!supabase) return { ok: false, retryable: true };
+  try {
+    const { error } = await supabase.from('order_item_mappings').upsert(row);
+    return settle('Supabase Push Error (order_item_mappings):', error);
+  } catch (e) {
+    return settle('Supabase Push Error (order_item_mappings):', e);
+  }
+};

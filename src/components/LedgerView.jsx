@@ -24,9 +24,10 @@ import { Badge, hintStyle } from './ledger/ledgerUi';
 // focus: 다른 화면에서 바로 열 때 { subTab, planId } (예: 리포트 수정 후 재확인 → 기록 조회·정정, 그 계획의 기록만)
 export default function LedgerView({ onOpenPriceTable, focus = null }) {
   const { can, user, profiles, profilesById } = useAuth();
-  const { materialCosts, updateMaterialCost, plans, reports } = useWysh();
+  const { materialCosts, updateMaterialCost, plans, reports, shippingCharts } = useWysh();
   const canSeePrices = can('recipes.cost');
   const canAdjust = can('ledger.adjust');
+  const canSeeCharts = can('menu.orders');
   const myId = user?.id || null;
 
   const { catalog: serverCatalog, lots, entries, prices, confirmations, loading, error, reload, save, pendingCount } = useLedgerData({ canSeePrices });
@@ -51,8 +52,12 @@ export default function LedgerView({ onOpenPriceTable, focus = null }) {
   const reminder = useMemo(() => stocktakeReminder(entries, today), [entries, today]);
   // 사용량 미확정 (탭 배지는 공용 저장소 ledgerStatusStore 가 같은 규칙으로 센다)
   const pendingUsage = useMemo(
-    () => (loading && serverCatalog.length === 0 ? [] : pendingUsages({ plans, reports, confirmations, startDate, today })),
-    [loading, serverCatalog.length, plans, reports, confirmations, startDate, today]
+    () => (loading && serverCatalog.length === 0 ? [] : pendingUsages({
+      plans, reports, confirmations, startDate, today,
+      // 출고표 포장재(3단계): 주문 + 수불부 권한자만
+      shippingCharts: canSeeCharts ? shippingCharts : []
+    })),
+    [loading, serverCatalog.length, plans, reports, confirmations, startDate, today, canSeeCharts, shippingCharts]
   );
   const focusPlan = focus?.planId ? plans.find(p => p.id === focus.planId) || { id: focus.planId, name: '' } : null;
 

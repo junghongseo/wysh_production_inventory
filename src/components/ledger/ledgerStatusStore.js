@@ -5,6 +5,7 @@
 // - 저장 대기열의 수불부 항목은 덮어 보이고, 대기열이 줄면(전송 완료) 다시 읽는다.
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useWysh } from '../../WyshContext';
+import { useAuth } from '../../AuthContext';
 import {
   fetchMaterialCatalog, fetchMaterialLots, fetchMaterialLedgerEntries, fetchMaterialUsageConfirmations
 } from '../../services/supabaseService';
@@ -17,6 +18,7 @@ import {
 
 const REFRESH_MS = 10 * 60 * 1000;
 const NO_PRICES = [];
+const NO_CHARTS = [];
 
 let snapshot = null; // { catalog, lots, entries, confirmations } — 서버 값 (화면 객체)
 let version = 0;
@@ -120,13 +122,16 @@ export function useLedgerStatus(enabled, priceTable = NO_PRICES) {
  * @returns {{ list, count, bySource, stateByKey, loaded, startDate, confirmations, alertCount }}
  */
 export function usePendingUsages(enabled, priceTable = NO_PRICES) {
-  const { plans, reports } = useWysh();
+  const { plans, reports, shippingCharts } = useWysh();
+  const { can } = useAuth();
+  // 출고표 포장재(3단계): 출고표는 주문 권한자만 읽으므로 주문 + 수불부 권한자에게만 센다
+  const charts = can('menu.orders') ? shippingCharts : NO_CHARTS;
   const status = useLedgerStatus(enabled, priceTable);
   const today = getTodayStr();
   return useMemo(() => {
     const list = status.loaded
-      ? pendingUsages({ plans, reports, confirmations: status.confirmations, startDate: status.startDate, today })
+      ? pendingUsages({ plans, reports, confirmations: status.confirmations, startDate: status.startDate, today, shippingCharts: charts })
       : [];
     return { ...status, list, ...summarizePendingUsages(list) };
-  }, [status, plans, reports, today]);
+  }, [status, plans, reports, charts, today]);
 }

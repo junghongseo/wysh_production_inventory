@@ -1,7 +1,8 @@
 import {
   parseOrderType, orderNameKey, yogurtsPerUnitOf, orderYogurtCount, unmappedOrderNames, rowToMapping, mappingToRow,
   packableMaterials, usableBoxes, pickBoxes, boxPreview, validateBoxRule, buildBoxRule, boxRuleToForm,
-  rowToBoxRule, boxRuleToRow, applyPendingBoxRules, suggestShippingUsage
+  rowToBoxRule, boxRuleToRow, applyPendingBoxRules, suggestShippingUsage,
+  applyPendingMappings, validateMappings, buildMappings
 } from './shippingPackaging.js';
 import { parseRawOrderRows } from './orderParser.js';
 
@@ -74,6 +75,15 @@ assert(same(unmappedOrderNames([
   assert(same(row, { order_name: 'WYSH 이벤트', product_id: null, yogurts_per_unit: 3, updated_by: 'u1', updated_at: 't' }), '연결 → DB 행');
   const back = rowToMapping({ order_name: 'WYSH 이벤트', product_id: null, yogurts_per_unit: '3', updated_by: 'u1', updated_at: 't' });
   assert(back.orderName === 'WYSH 이벤트' && back.yogurtsPerUnit === 3 && back.productId === null, 'DB 행 → 연결');
+}
+
+{
+  const merged = applyPendingMappings(mappings, [{ orderName: ' WYSH 이벤트 ', yogurtsPerUnit: 4 }, { orderName: '새 상품', yogurtsPerUnit: 1 }]);
+  assert(merged.length === 4 && merged[1].yogurtsPerUnit === 4 && merged[1].pending && merged[3].orderName === '새 상품', '대기 중인 연결을 덮어 보인다');
+  assert(validateMappings([{ orderName: 'A', yogurtsPerUnit: '2' }, { orderName: 'B', yogurtsPerUnit: '0' }]).length === 0, '연결 입력: 0 이상 숫자');
+  assert(validateMappings([{ orderName: 'A', yogurtsPerUnit: '' }, { orderName: 'B', yogurtsPerUnit: '-1' }]).length === 2, '빈 값·음수는 오류');
+  const built = buildMappings([{ orderName: ' A ', productId: '', yogurtsPerUnit: '2' }], { userId: 'u1', now: 't' });
+  assert(same(built, [{ orderName: 'A', productId: null, yogurtsPerUnit: 2, updatedBy: 'u1', updatedAt: 't' }]), '입력 → 연결');
 }
 
 console.log('\n[박스 규칙]');

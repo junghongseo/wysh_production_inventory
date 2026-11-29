@@ -32,6 +32,11 @@ const SOURCE_TEXT = {
     notComputable: '이 계획은 반제품 원료 사용량을 계산할 수 없습니다 (반제품을 찾지 못함). 생산계획을 확인하세요.',
     empty: '이 반제품의 레시피에서 수불부로 관리하는 원료를 찾지 못했습니다.',
     later: '다시 불러오거나, 건너뛰고 나중에 캘린더 반제품 계획의 "생산 완료 · 원료 사용 확정" 버튼으로 확정하세요.'
+  },
+  shipping: {
+    notComputable: '이 출고표로 포장재 사용량을 계산할 수 없습니다. 출고표를 확인하세요.',
+    empty: '출고 포장 규칙에서 수불부로 관리하는 박스·부자재를 찾지 못했습니다. 원료 수불부 탭 "출고 포장 규칙"에서 박스를 등록하세요.',
+    later: '출고표는 저장되었습니다. 건너뛰고 나중에 원료 수불부 탭의 "사용량 미확정" 목록에서 확정하세요.'
   }
 };
 const NOT_STARTED_MESSAGE = '생산 시작일 전인 반제품 계획은 아직 확정할 수 없습니다.';
@@ -52,13 +57,14 @@ const initialLine = (l) => ({ status: USAGE_LINE_STATUS.used, qty: String(l.sugg
  * - fetchSuggestion(): Promise<{ data?, error?, code? }> — suggest 가 없을 때 서버(Edge Function)에서 같은 모양의 제안값을 받는다.
  *   배합 보기 권한이 없는 수불부 권한자용 (설계 문서 7장). 실패해도 리포트 제출은 이미 끝났고, 건너뛰고 나중에 확정할 수 있다.
  * - title: 화면 제목 (예: "발효 리포트 · 원료 사용 확정"), planLabel: 계획 이름
+ * - suggestPending: suggest 에 필요한 자료(예: 출고 포장 규칙)를 아직 읽는 중이면 true — 제안을 계산하지 않고 기다린다
  */
-export default function UsageConfirmModal({ isOpen, onClose, plan, planLabel, source, sourceId = null, defaultDate, suggest, fetchSuggestion, title }) {
+export default function UsageConfirmModal({ isOpen, onClose, plan, planLabel, source, sourceId = null, defaultDate, suggest, fetchSuggestion, title, suggestPending = false }) {
   if (!isOpen || !plan) return null;
-  return <UsageConfirmBody onClose={onClose} plan={plan} planLabel={planLabel} source={source} sourceId={sourceId} defaultDate={defaultDate} suggest={suggest} fetchSuggestion={fetchSuggestion} title={title} />;
+  return <UsageConfirmBody onClose={onClose} plan={plan} planLabel={planLabel} source={source} sourceId={sourceId} defaultDate={defaultDate} suggest={suggest} fetchSuggestion={fetchSuggestion} title={title} suggestPending={suggestPending} />;
 }
 
-function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultDate, suggest, fetchSuggestion, title }) {
+function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultDate, suggest, fetchSuggestion, title, suggestPending }) {
   const { can, user } = useAuth();
   const { materialCosts } = useWysh();
   const canSeePrices = can('recipes.cost');
@@ -80,9 +86,9 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultD
   useEffect(() => { if (remoteNeeded) setRemoteWanted(true); }, [remoteNeeded]);
   const remote = useRemoteSuggestion(remoteWanted ? fetchSuggestion : null);
   const suggestion = useMemo(() => {
-    if (suggest) return catalog.length > 0 ? suggest(catalog) : null;
+    if (suggest) return catalog.length > 0 && !suggestPending ? suggest(catalog) : null;
     return remote.result;
-  }, [catalog, suggest, remote.result]);
+  }, [catalog, suggest, suggestPending, remote.result]);
 
   // 확정할 줄: 처음이면 제안 전체, 일부 미확정이면 로트가 없어 남은 줄만
   const targetLines = useMemo(() => {
@@ -196,10 +202,13 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultD
   const skippedRaw = suggestion?.skipped || {};
   const skipped = {
     unlinked: skippedRaw.unlinked || [], countUnit: skippedRaw.countUnit || [],
-    otherUnit: skippedRaw.otherUnit || [], unconfigured: skippedRaw.unconfigured || []
+    otherUnit: skippedRaw.otherUnit || [], unconfigured: skippedRaw.unconfigured || [],
+    // 출고표 (3단계)
+    unmapped: skippedRaw.unmapped || [], unparsed: skippedRaw.unparsed || [], invalidRules: skippedRaw.invalidRules || [],
+    noBoxOrders: Number(skippedRaw.noBoxOrders) > 0 ? [skippedRaw.noBoxOrders] : []
   };
   const hasSkipped = Object.values(skipped).some(list => list.length > 0);
-  const dateHint = source === 'bottling' ? '기본값은 병입일입니다.' : '기본값은 생산 시작일입니다.';
+  const dateHint = source === 'bottling' ? '기본값은 병입일입니다.' : source === 'shipping' ? '기본값은 출고표 날짜입니다.' : '기본값은 생산 시작일입니다.';
 
   const body = () => {
     if (loading && serverCatalog.length === 0) return <div style={hintStyle}>수불부를 불러오는 중…</div>;
@@ -231,6 +240,7 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultD
     if (!startDate) {
       return <div style={hintStyle}>아직 수불부 시작일(기초 재고)이 없어 사용량을 기록할 수 없습니다. 이번에는 건너뛰고, 기초 재고를 입력한 뒤 다시 확정하세요.</div>;
     }
+    if (suggest && suggestPending) return <div style={hintStyle}>제안값 계산에 필요한 자료를 불러오는 중…</div>;
     if (!suggest && (!remoteWanted || remote.loading)) return <div style={hintStyle}>원료 사용 제안값을 서버에서 계산하는 중…</div>;
     if (!suggest && remote.error) {
       return (
@@ -431,6 +441,10 @@ function SkippedNotes({ skipped }) {
       {skipped.countUnit.length > 0 && <div>개 단위라 레시피(g)로 계산할 수 없어 뺀 원료: {skipped.countUnit.join(', ')}</div>}
       {skipped.otherUnit.length > 0 && <div>개 단위가 아니라 병입 수량으로 계산할 수 없어 뺀 부자재: {skipped.otherUnit.join(', ')}</div>}
       {skipped.unconfigured.length > 0 && <div>부자재 구성이 없어 계산하지 못한 제품: {skipped.unconfigured.join(', ')} (제품 및 레시피 설정의 부자재 구성에서 정하세요)</div>}
+      {skipped.unmapped.length > 0 && <div>앱 제품과 연결하지 않아 수량 그대로 센 주문 상품명: {skipped.unmapped.join(', ')}</div>}
+      {skipped.unparsed.length > 0 && <div>구성을 읽지 못해 계산에서 뺀 출고표 줄: {skipped.unparsed.join(' / ')}</div>}
+      {skipped.noBoxOrders.length > 0 && <div>쓸 박스 규칙이 없어 계산하지 못한 주문: {skipped.noBoxOrders[0]}건 (원료 수불부 탭 "출고 포장 규칙"에서 박스를 등록하세요)</div>}
+      {skipped.invalidRules.length > 0 && <div>단가표에 없거나 관리 제외·개 단위가 아니어서 계산에서 뺀 박스: {skipped.invalidRules.join(', ')}</div>}
     </div>
   );
 }
