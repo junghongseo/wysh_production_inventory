@@ -6,10 +6,10 @@ import { useAuth } from '../AuthContext';
 import { calculateItemStock } from '../utils/stockUtils';
 import useIsMobile from '../hooks/useIsMobile';
 import CalendarMobileAgenda from './calendar/CalendarMobileAgenda';
-import UsageConfirmModal from './ledger/UsageConfirmModal';
-import { suggestSemiUsage } from '../utils/materialLedger';
+import UsageConfirmLauncher from './ledger/UsageConfirmLauncher';
+import { usePendingUsages } from './ledger/ledgerStatusStore';
+import { usageStatus } from '../utils/materialLedger';
 import { usageSuggestSource } from '../utils/permissions';
-import { fetchUsageSuggestion } from '../services/supabaseService';
 
 const EVENT_COLORS = ['blue', 'black', 'purple', 'brown', 'indigo', 'orange', 'red', 'pink', 'teal', 'green', 'gray', 'yellow'];
 
@@ -35,6 +35,9 @@ const CalendarView = ({
   // 제안값은 배합 데이터가 있으면 앱에서, 없으면 서버가 원료별 합계만 계산한다 (설계 문서 7장).
   const usageSource = usageSuggestSource(profile);
   const [usagePlanId, setUsagePlanId] = useState(null);
+  // 사용량 미확정 반제품 계획 표시 (수불부 권한자만, 설계 문서 8장 PR G)
+  const pendingUsage = usePendingUsages(usageSource !== null);
+  const semiUsageState = (planId) => pendingUsage.stateByKey.get(`${planId}:semi`) || null;
   const canManagePlans = can('calendar.plans');
   const canViewRecipe = can('calendar.recipe');
   const canEditNotes = can('calendar.notes');
@@ -411,12 +414,6 @@ const CalendarView = ({
   }, [calendarNotes, onOpenNoteModal]);
 
   // 반제품 원료 사용 확정 (설계 문서 4장: 반제품 배합 계산값을 제안)
-  const usagePlan = useMemo(() => (usagePlanId ? plans.find(p => p.id === usagePlanId) || null : null), [usagePlanId, plans]);
-  const suggestSemi = useCallback((catalog) => suggestSemiUsage(usagePlan, products, catalog), [usagePlan, products]);
-  const fetchSemiSuggestion = useCallback(
-    () => fetchUsageSuggestion({ source: 'semi', planId: usagePlanId }),
-    [usagePlanId]
-  );
   // 생산 시작일이 오늘이거나 지난 반제품 계획에만 버튼을 둔다 (서버 계산 조건과 같다)
   const canConfirmSemiUsage = (plan) => usageSource !== null && !!plan?.startDate && plan.startDate <= getTodayStr();
 
@@ -507,6 +504,10 @@ const CalendarView = ({
               style={{ padding: '4px 10px', fontSize: '0.78rem', borderRadius: '12px', background: scheduleTypeFilter === 'sub' ? '#ea580c' : '', borderColor: scheduleTypeFilter === 'sub' ? '#ea580c' : '' }}
             >
               <span className="chip-emoji">🍞 </span>반제품 생산 ({currentMonthPlans.filter(p => p.planType === 'sub_ingredient').length})
+              {(() => {
+                const n = currentMonthPlans.filter(p => p.planType === 'sub_ingredient' && semiUsageState(p.id)).length;
+                return n > 0 ? <span title="원료 사용량을 확정하지 않은 반제품 계획" style={{ marginLeft: '4px', background: '#ef4444', color: '#fff', borderRadius: '10px', padding: '1px 6px', fontSize: '0.68rem', fontWeight: 700 }}>원료 미확정 {n}</span> : null;
+              })()}
             </button>
           </div>
         </div>
@@ -605,12 +606,13 @@ const CalendarView = ({
                     const eventColor = getEventColor(prod, prodName, planIdx);
                     const isSelected = selectedPlan?.id === plan.id;
                     const isDimmed = selectedPlan && selectedPlan.id !== plan.id;
+                    const usagePending = plan.planType === 'sub_ingredient' ? semiUsageState(plan.id) : null;
 
                     return (
                       <div
                         key={plan.id}
                         className={`calendar-event ${dayClass} event-color-${eventColor} ${isSelected ? 'selected' : ''} ${isDimmed ? 'dimmed' : ''}`}
-                        title={fullTitle || `${plan.name} (${prodName})`}
+                        title={`${fullTitle || `${plan.name} (${prodName})`}${usagePending ? (usagePending === 'partial' ? ' · 원료 일부 미확정' : ' · 원료 사용 미확정') : ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedPlan(plan);
@@ -619,6 +621,7 @@ const CalendarView = ({
                           setSelectedDateNote(null);
                         }}
                       >
+                        {usagePending && <span aria-label="원료 사용 미확정" style={{ color: '#dc2626', fontWeight: 800 }}>● </span>}
                         {dayLabel}
                       </div>
                     );
@@ -739,7 +742,16 @@ const CalendarView = ({
                   </div>
 
                   {canConfirmSemiUsage(selectedPlanDetails.plan) && (
-                    <div style={{ marginTop: '16px' }}>
+                    <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {pendingUsage.loaded && pendingUsage.startDate && (() => {
+                        const st = semiUsageState(selectedPlanDetails.plan.id)
+                          || (usageStatus(selectedPlanDetails.plan.id, 'semi', pendingUsage.confirmations).state === 'done' ? 'done' : null);
+                        if (!st) return null;
+                        const look = st === 'done'
+                          ? { text: '✓ 원료 사용 확정됨', bg: 'rgba(16, 185, 129, 0.15)', color: '#047857' }
+                          : { text: st === 'partial' ? '⚠ 원료 일부 미확정 (로트 없음)' : '⚠ 원료 사용 미확정', bg: 'rgba(239, 68, 68, 0.12)', color: '#b91c1c' };
+                        return <span style={{ alignSelf: 'flex-start', fontSize: '0.75rem', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: look.bg, color: look.color }}>{look.text}</span>;
+                      })()}
                       <button type="button" className="btn-secondary" onClick={() => setUsagePlanId(selectedPlanDetails.plan.id)}
                         style={{ width: '100%', justifyContent: 'center', fontSize: '0.85rem', padding: '8px 4px', fontWeight: 700 }}>
                         생산 완료 · 원료 사용 확정
@@ -1022,17 +1034,9 @@ const CalendarView = ({
       </>
       )}
 
-      <UsageConfirmModal
-        key={usagePlanId || ''}
-        isOpen={!!usagePlan}
+      <UsageConfirmLauncher
+        target={usagePlanId ? { planId: usagePlanId, source: 'semi' } : null}
         onClose={() => setUsagePlanId(null)}
-        plan={usagePlan}
-        planLabel={usagePlan?.name}
-        source="semi"
-        sourceId={null}
-        suggest={usageSource === 'local' ? suggestSemi : null}
-        fetchSuggestion={usageSource === 'server' ? fetchSemiSuggestion : null}
-        title="반제품 생산 · 원료 사용 확정"
       />
     </div>
   );

@@ -60,22 +60,25 @@ const LotPriceCell = ({ lot, priceRow, myId, onSave, onUpdatePriceTable }) => {
   );
 };
 
-const NO_ALERTS = { lowStockIds: new Set(), expiringLotIds: new Set(), expiringMaterialIds: new Set(), expiring: [] };
+const NO_ALERTS = { lowStockIds: new Set(), expiringLotIds: new Set(), expiringMaterialIds: new Set(), expiring: [], overdrawnLotIds: new Set(), overdrawnMaterialIds: new Set() };
 
 export default function StockList({ catalog, materials, lots, entries, prices, canSeePrices, priceTable, myId, onSave, onUpdatePriceTable, showInactive, setShowInactive, alerts = NO_ALERTS, openId, setOpenId }) {
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
   const [onlyAlerts, setOnlyAlerts] = useState(false);
   const expiringByLot = useMemo(() => new Map(alerts.expiring.map(x => [x.lot.id, x])), [alerts]);
+  // 실사 필요: 잔량이 0보다 작은 로트와 그 원료
+  const overdrawnIds = alerts.overdrawnMaterialIds || NO_ALERTS.overdrawnMaterialIds;
+  const overdrawnLotIds = alerts.overdrawnLotIds || NO_ALERTS.overdrawnLotIds;
 
   const summaries = useMemo(() => {
     const q = query.trim().toLowerCase();
     return materialSummaries(materials, lots, entries).filter(s =>
       (category === 'all' || (category === 'packaging' ? s.material.category === 'packaging' : s.material.category !== 'packaging'))
       && (!q || `${s.material.name} ${s.material.manufacturer} ${s.material.supplier}`.toLowerCase().includes(q))
-      && (!onlyAlerts || alerts.lowStockIds.has(s.material.id) || alerts.expiringMaterialIds.has(s.material.id)));
-  }, [materials, lots, entries, category, query, onlyAlerts, alerts]);
-  const alertMaterialCount = new Set([...alerts.lowStockIds, ...alerts.expiringMaterialIds]).size;
+      && (!onlyAlerts || alerts.lowStockIds.has(s.material.id) || alerts.expiringMaterialIds.has(s.material.id) || overdrawnIds.has(s.material.id)));
+  }, [materials, lots, entries, category, query, onlyAlerts, alerts, overdrawnIds]);
+  const alertMaterialCount = new Set([...alerts.lowStockIds, ...alerts.expiringMaterialIds, ...overdrawnIds]).size;
 
   const unpricedCount = useMemo(() => {
     if (!canSeePrices) return 0;
@@ -135,12 +138,14 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
               const priceRow = canSeePrices ? priceTable.find(p => p.id === s.material.id) : null;
               const low = alerts.lowStockIds.has(s.material.id);
               const expiring = alerts.expiringMaterialIds.has(s.material.id);
-              const rowBg = isOpen ? 'var(--bg-tertiary)' : (low || expiring ? 'rgba(245, 158, 11, 0.08)' : undefined);
+              const overdrawn = overdrawnIds.has(s.material.id);
+              const rowBg = isOpen ? 'var(--bg-tertiary)' : (overdrawn ? 'rgba(239, 68, 68, 0.07)' : (low || expiring ? 'rgba(245, 158, 11, 0.08)' : undefined));
+              const rowEdge = overdrawn ? 'inset 3px 0 0 #ef4444' : (low || expiring ? 'inset 3px 0 0 #f59e0b' : undefined);
               return (
                 <React.Fragment key={s.material.id}>
                   <tr
                     onClick={() => setOpenId(isOpen ? null : s.material.id)}
-                    style={{ cursor: 'pointer', background: rowBg, boxShadow: low || expiring ? 'inset 3px 0 0 #f59e0b' : undefined }}
+                    style={{ cursor: 'pointer', background: rowBg, boxShadow: rowEdge }}
                     aria-expanded={isOpen}
                   >
                     <td style={tdStyle}>
@@ -148,6 +153,7 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
                       <strong>{s.material.name}</strong>
                       {s.material.manufacturer && <span style={{ color: 'var(--text-secondary)' }}> · {s.material.manufacturer}</span>}
                       {s.material.isInactive && <> <Badge>사용 중지</Badge></>}
+                      {overdrawn && <> <Badge tone="danger">실사 필요</Badge></>}
                       {low && <> <Badge tone="warn">안전 재고 미만</Badge></>}
                       {expiring && <> <Badge tone="warn">임박 로트</Badge></>}
                     </td>
@@ -195,7 +201,10 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
                                       {expiringByLot.has(l.id) && <> {expiryBadge(expiringByLot.get(l.id))}</>}
                                     </td>
                                     <td style={numStyle}>{formatQty(l.receivedQty, s.material.unit)}</td>
-                                    <td style={numStyle}>{l.status === 'rejected' ? '—' : formatQty(l.balance, s.material.unit)}</td>
+                                    <td style={numStyle}>
+                                      {l.status === 'rejected' ? '—' : formatQty(l.balance, s.material.unit)}
+                                      {overdrawnLotIds.has(l.id) && <div><Badge tone="danger">실사 필요</Badge></div>}
+                                    </td>
                                     <td style={tdStyle}>{l.supplier || '—'}</td>
                                     {canSeePrices && (
                                       <td style={tdStyle}>

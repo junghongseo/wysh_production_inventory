@@ -11,7 +11,8 @@ import {
   lotBalancesAsOf, validateStocktake, buildStocktake, lastStocktakeDate, stocktakeReminder, ledgerAlerts,
   monthlyLedger, monthlyLedgerSheetRows, monthlyRowNote, MONTHLY_LEDGER_HEADER,
   suggestFermentationUsage, suggestBottlingUsage, suggestSemiUsage, suggestUsageFor, bottledCounts, usableLots, allocateLots, overdrawnLots, validateUsage, buildUsage, usageStatus, plansWithUsage,
-  rowToConfirmation, confirmationToRow, USAGE_LINE_STATUS
+  rowToConfirmation, confirmationToRow, USAGE_LINE_STATUS,
+  usageBaseDate, pendingUsages, summarizePendingUsages, usageRecheckNeeded
 } from './materialLedger.js';
 import { FEATURE_PERMISSIONS, MENU_PERMISSIONS, can } from './permissions.js';
 
@@ -109,6 +110,7 @@ const running = runningBalances(entries);
 assert(running.get('e1') === 0.1 && running.get('e3') === 0.3 && running.get('e2') === 0 && running.get('e4') === 0, '일자순 누계 잔량');
 assert(entriesInPeriod(entries, { from: '2026-12-02', to: '2026-12-02' }).map(e => e.id).join() === 'e3,e4', '기간 선택');
 assert(entriesInPeriod(entries, { materialId: 'a' }).map(e => e.id).join() === 'e1,e3,e2', '원료 선택 + 일자 정렬');
+assert(entriesInPeriod([...entries, { id: 'u1', materialId: 'a', entryDate: '2026-12-03', kind: 'use', quantity: -1, planId: 'p1' }], { planId: 'p1' }).map(e => e.id).join() === 'u1', '생산계획 선택 (재확인 안내에서 열 때)');
 assert(compareEntries({ entryDate: 'x', createdAt: null, id: '1' }, { entryDate: 'x', createdAt: '9', id: '2' }) > 0, '대기 중 기록은 같은 날 맨 뒤');
 
 console.log('\n[로트 요약]');
@@ -323,6 +325,10 @@ assert(al.expiring[0].expired === true && al.expiring[0].daysLeft === -1 && al.e
 assert(al.count === 3 && al.lowStockIds.has('milk') && al.expiringLotIds.has('L1') && al.expiringMaterialIds.has('milk'), '알림 수·강조용 id');
 assert(ledgerAlerts(alMaterials, alLots, alEntries, '2026-12-02').expiring.some(x => x.lot.id === 'L3'), '원료별 알림 일수 (설탕 3일)');
 assert(ledgerAlerts([{ ...alMaterials[0], safetyStock: null }], alLots, alEntries, '2026-11-01').count === 0, '안전 재고 없으면 알림 없음');
+assert(al.overdrawn.length === 0 && al.overdrawnLotIds.size === 0, '잔량 음수 로트 없음');
+const alOver = ledgerAlerts(alMaterials, alLots, [...alEntries, { id: 'e7', materialId: 'sugar', lotId: 'L3', entryDate: '2026-11-28', kind: 'use', quantity: -500.5 }], '2026-11-01');
+assert(alOver.overdrawn.length === 1 && alOver.overdrawn[0].lot.id === 'L3' && alOver.overdrawn[0].balance === -0.5, '실사 필요: 잔량이 음수인 로트');
+assert(alOver.overdrawnMaterialIds.has('sugar') && alOver.overdrawnLotIds.has('L3') && alOver.count === alOver.lowStock.length + alOver.expiring.length + 1, '실사 필요도 알림 수에 더함');
 
 console.log('\n[월간 수불부]');
 const mlMat = { id: 'milk', name: '우유', unit: 'kg' };
@@ -483,6 +489,10 @@ assert(validateUsage({ ...uForm, date: '2026-12-09' }, { startDate: '2026-11-01'
 assert(validateUsage({ date: '2026-12-01', lines: [{ name: 'x', status: 'used', allocations: [{ lotId: 'L1', qty: 0 }] }] }, { startDate: '2026-11-01' }).some(e => e.includes('안 씀')), '썼다면서 0');
 assert(validateUsage({ date: '2026-12-01', lines: [{ name: 'x', status: 'used', allocations: [{ lotId: 'L1', qty: '' }] }] }, { startDate: '2026-11-01' }).some(e => e.includes('0 이상')), '빈 로트 수량');
 assert(validateUsage({ date: '2026-12-01', lines: [] }, { startDate: '2026-11-01' }).some(e => e.includes('확정할 원료')), '줄 없음');
+assert(validateUsage({ date: '2026-12-01', lines: [] }, { startDate: '2026-11-01', today: '2026-12-02', allowEmpty: true }).length === 0, '관리 원료 없음으로 확정 (allowEmpty)');
+assert(validateUsage({ date: '2026-10-01', lines: [] }, { startDate: '2026-11-01', allowEmpty: true }).some(e => e.includes('시작일')), '줄이 없어도 일자 검사');
+assert(buildUsage({ date: '2026-12-01', lines: [] }, { planId: 'p', source: 'semi', newId: () => 'e', userId: 'u' }).confirmation.lines.length === 0, '줄 없는 확정 기록');
+assert(usageStatus('p', 'semi', [{ id: 'e', planId: 'p', source: 'semi', lines: [] }]).state === 'done', '줄 없는 확정은 확정됨');
 let uSeq = 0;
 const built = buildUsage(uForm, { planId: 'plan1', source: 'fermentation', sourceId: 'rep-1', newId: () => `id${++uSeq}`, userId: 'u1' });
 assert(built.entries.length === 2 && built.entries.every(e => e.kind === 'use' && e.quantity < 0 && e.planId === 'plan1' && e.source === 'fermentation' && e.sourceId === 'rep-1' && e.entryDate === '2026-12-01'), '사용 기록: 로트마다 음수, 출처·계획');
@@ -500,6 +510,59 @@ const st2 = usageStatus('plan1', 'fermentation', [c2, c1]);
 assert(st2.state === 'done' && st2.lineByMaterial.get('m3').quantity === 5, '나중 확정(대기 중 포함)이 그 원료의 상태');
 assert(usageStatus('plan1', 'bottling', [c1]).state === 'none', '출처별로 따로');
 assert([...plansWithUsage([c1], [{ planId: 'plan9' }, { planId: null }])].sort().join() === 'plan1,plan9', '확정·사용 기록이 있는 계획');
+
+console.log('\n[pendingUsages · usageRecheckNeeded]');
+{
+  const pPlans = [
+    { id: 'y1', planType: 'yogurt', startDate: '2026-12-01', bottlingDate: '2026-12-03', items: [{ productId: 'P1' }] },
+    { id: 'y0', planType: 'yogurt', startDate: '2026-11-20', bottlingDate: '2026-11-22' },
+    { id: 'yb', planType: 'yogurt', startDate: '2026-11-28', bottlingDate: '2026-12-02' },
+    { id: 's1', planType: 'sub_ingredient', startDate: '2026-12-02' },
+    { id: 's2', planType: 'sub_ingredient', startDate: '2026-12-09' },
+    { id: 's0', planType: 'sub_ingredient', startDate: '2026-11-10' }
+  ];
+  const pReports = [
+    { id: 'r1', type: 'fermentation', planId: 'y1', createdAt: '2026-12-01T01:00:00Z' },
+    { id: 'r1b', type: 'fermentation', planId: 'y1', createdAt: '2026-12-01T05:00:00Z' },
+    { id: 'r2', type: 'bottling', planId: 'y1', createdAt: '2026-12-03T01:00:00Z' },
+    { id: 'r3', type: 'fermentation', planId: 'y0', createdAt: '2026-11-20T01:00:00Z' },
+    { id: 'r4', type: 'whey_separation', planId: 'y1' },
+    { id: 'r5', type: 'fermentation', planId: 'gone' },
+    { id: 'r6', type: 'fermentation', planId: 's1' },
+    { id: 'r7', type: 'fermentation', planId: 'yb', createdAt: '2026-11-28T01:00:00Z' },
+    { id: 'r8', type: 'bottling', planId: 'yb', createdAt: '2026-12-02T01:00:00Z' }
+  ];
+  const base = { plans: pPlans, reports: pReports, startDate: '2026-11-25', today: '2026-12-05' };
+  assert(usageBaseDate('bottling', pPlans[0]) === '2026-12-03' && usageBaseDate('fermentation', pPlans[0]) === '2026-12-01' && usageBaseDate('bottling', { startDate: 'x' }) === 'x', '출처별 기준일');
+  assert(pendingUsages({ ...base, startDate: null }).length === 0, '시작일이 없으면 미확정 없음');
+  const pend = pendingUsages(base);
+  assert(pend.map(p => p.key).join() === 'y1:bottling,s1:semi,yb:bottling,y1:fermentation,yb:fermentation',
+    '미확정: 시작일 이전·미래 반제품·지운 계획·반제품 계획의 리포트·다른 종류 리포트 제외, 기준일 최근 순');
+  assert(pend.find(p => p.key === 'y1:fermentation').reportId === 'r1b', '같은 계획의 리포트가 여러 개면 1건, 가장 나중 리포트');
+  assert(pend.find(p => p.key === 's1:semi').reportId === null && pend.every(p => p.state === 'none'), '반제품은 리포트 없음');
+  const conf = [
+    { id: 'c1', planId: 'y1', source: 'fermentation', lines: [{ materialId: 'm1', status: 'used', quantity: 1 }] },
+    { id: 'c2', planId: 'y1', source: 'bottling', lines: [{ materialId: 'b1', status: 'no_lot', quantity: 0 }] },
+    { id: 'c3', planId: 's1', source: 'semi', lines: [] }
+  ];
+  const pend2 = pendingUsages({ ...base, confirmations: conf });
+  assert(pend2.map(p => `${p.key}=${p.state}`).join() === 'y1:bottling=partial,yb:bottling=none,yb:fermentation=none', '확정된 것은 빠지고 로트 없는 줄이 남으면 일부 미확정');
+  assert(pendingUsages({ ...base, today: '2026-12-01' }).every(p => p.key !== 's1:semi'), '시작일 전 반제품은 아직 아님');
+  const sum = summarizePendingUsages(pend2);
+  assert(sum.count === 3 && sum.bySource.bottling === 2 && sum.bySource.fermentation === 1 && sum.bySource.semi === 0 && sum.stateByKey.get('y1:bottling') === 'partial', '출처별 수와 상태');
+
+  const bRep = { id: 'r2', type: 'bottling', planId: 'y1', details: { count: 100, productId: 'P1', remainsG: 30 } };
+  const ctx = { plans: pPlans, confirmations: conf };
+  assert(usageRecheckNeeded(bRep, { ...bRep, details: { ...bRep.details, count: 98 } }, ctx) === true, '병입 수량이 바뀌면 재확인');
+  assert(usageRecheckNeeded(bRep, { ...bRep, details: { ...bRep.details, remainsG: 10 } }, ctx) === false, '사용량과 상관없는 값만 바뀌면 안내 안 함');
+  assert(usageRecheckNeeded(bRep, { ...bRep, details: { ...bRep.details, count: 98 } }, { plans: pPlans, confirmations: [] }) === false, '확정 전이면 안내 안 함');
+  const mRep = { id: 'r9', type: 'bottling', planId: 'y1', details: { isMultiItem: true, item1: { productId: 'P1', count: 50 }, item2: { productId: 'P2', count: 40 } } };
+  assert(usageRecheckNeeded(mRep, { ...mRep, details: { ...mRep.details, item2: { productId: 'P2', count: 41 } } }, ctx) === true, '2종 병입 품목별 수량');
+  const fRep = { id: 'r1', type: 'fermentation', planId: 'y1', details: { coolingTemp: 40 } };
+  assert(usageRecheckNeeded(fRep, { ...fRep, details: { coolingTemp: 41 } }, ctx) === false, '발효: 온도만 고치면 안내 안 함');
+  assert(usageRecheckNeeded(fRep, { ...fRep, planId: 'yb' }, ctx) === true, '발효: 확정된 계획에서 다른 계획으로 바꾸면 재확인');
+  assert(usageRecheckNeeded({ ...fRep, type: 'sensory' }, { ...fRep, type: 'sensory', planId: 'yb' }, ctx) === false, '사용량과 상관없는 리포트');
+}
 
 console.log('\n[confirmation 행 변환]');
 const cRow = confirmationToRow(built.confirmation);

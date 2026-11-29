@@ -1,0 +1,54 @@
+// 원료 사용 확정 화면 열기: 계획·출처(·리포트)만 받아 제안값 계산 방법과 문구를 정한다.
+// 리포트 화면(발효·병입), 캘린더(반제품), 수불부 탭의 "사용량 미확정" 목록이 함께 쓴다.
+// 제안값은 배합 데이터가 있으면 앱에서, 없으면 서버가 원료별 합계만 계산한다 (설계 문서 7장).
+import React, { useCallback, useMemo } from 'react';
+import { useAuth } from '../../AuthContext';
+import { useWysh } from '../../WyshContext';
+import { suggestUsageFor } from '../../utils/materialLedger';
+import { usageSuggestSource } from '../../utils/permissions';
+import { fetchUsageSuggestion } from '../../services/supabaseService';
+import UsageConfirmModal from './UsageConfirmModal';
+
+const TITLES = {
+  fermentation: '발효 리포트 · 원료 사용 확정',
+  bottling: '병입 리포트 · 부자재 사용 확정',
+  semi: '반제품 생산 · 원료 사용 확정'
+};
+
+/** target: { planId, source: 'fermentation' | 'bottling' | 'semi', reportId? } | null */
+export default function UsageConfirmLauncher({ target, onClose }) {
+  const { profile } = useAuth();
+  const { plans, products, reports } = useWysh();
+  const suggestSource = usageSuggestSource(profile);
+  const planId = target?.planId;
+  const reportId = target?.reportId || null;
+  const source = target?.source || 'fermentation';
+  const plan = useMemo(() => (planId ? plans.find(p => p.id === planId) || null : null), [planId, plans]);
+  const report = useMemo(() => (reportId ? reports.find(r => r.id === reportId) || null : null), [reportId, reports]);
+
+  const suggest = useCallback(
+    (catalog) => suggestUsageFor(source, { plan, report, products, catalog }),
+    [source, plan, report, products]
+  );
+  const fetchSuggestion = useCallback(
+    () => fetchUsageSuggestion(source === 'semi' ? { source, planId } : { source, planId, reportId }),
+    [source, planId, reportId]
+  );
+
+  if (!target || !suggestSource) return null;
+  return (
+    <UsageConfirmModal
+      key={`${source}:${planId || ''}:${reportId || ''}`}
+      isOpen={!!plan}
+      onClose={onClose}
+      plan={plan}
+      planLabel={plan?.name}
+      source={source}
+      sourceId={source === 'semi' ? null : reportId}
+      defaultDate={source === 'bottling' ? plan?.bottlingDate : undefined}
+      suggest={suggestSource === 'local' ? suggest : null}
+      fetchSuggestion={suggestSource === 'server' ? fetchSuggestion : null}
+      title={TITLES[source] || TITLES.fermentation}
+    />
+  );
+}

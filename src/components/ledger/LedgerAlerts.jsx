@@ -1,4 +1,4 @@
-// 수불부 알림: 안전 재고 미만 원료, 유통기한 임박·지난 로트, 월 1회 실사 권장.
+// 수불부 알림: 실사 필요(잔량 음수 로트), 안전 재고 미만 원료, 유통기한 임박·지난 로트, 월 1회 실사 권장.
 import React from 'react';
 import { formatQty } from '../../utils/materialLedger';
 import { Badge } from './ledgerUi';
@@ -19,7 +19,8 @@ export const expiryBadge = (x) => (x.expired
   : <Badge tone="warn">{x.daysLeft === 0 ? '오늘 만료' : `${x.daysLeft}일 남음`}</Badge>);
 
 export default function LedgerAlerts({ alerts, reminder, canAdjust, onOpenStocktake, onOpenMaterial }) {
-  const hasStock = alerts.lowStock.length > 0 || alerts.expiring.length > 0;
+  const overdrawn = alerts.overdrawn || [];
+  const hasStock = alerts.lowStock.length > 0 || alerts.expiring.length > 0 || overdrawn.length > 0;
   if (!hasStock && !reminder?.due) return null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} role="region" aria-label="수불부 알림">
@@ -31,6 +32,25 @@ export default function LedgerAlerts({ alerts, reminder, canAdjust, onOpenStockt
           {canAdjust && onOpenStocktake && (
             <button type="button" className="btn-secondary" onClick={onOpenStocktake} style={{ padding: '4px 10px' }}>실사하기</button>
           )}
+        </div>
+      )}
+      {overdrawn.length > 0 && (
+        <div style={boxStyle('danger')}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+            <strong>실사 필요 로트 {overdrawn.length}개</strong>
+            <span style={{ color: 'var(--text-secondary)' }}>장부보다 많이 써서 잔량이 0보다 작습니다. 실제 수량을 세어 실사 조정하세요.</span>
+            {canAdjust && onOpenStocktake && (
+              <button type="button" className="btn-secondary" onClick={onOpenStocktake} style={{ padding: '4px 10px' }}>실사하기</button>
+            )}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            {overdrawn.map(x => (
+              <button key={x.lot.id} type="button" onClick={() => onOpenMaterial?.(x.material.id)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-primary)', textAlign: 'left', fontSize: '0.86rem', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <Badge tone="danger">실사 필요</Badge>
+                <span>{x.material.name} · 로트 {x.lot.lotNo} · 잔량 <span style={{ color: '#b91c1c' }}>{formatQty(x.balance, x.material.unit)}</span></span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {alerts.lowStock.length > 0 && (

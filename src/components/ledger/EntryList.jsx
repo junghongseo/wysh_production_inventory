@@ -80,9 +80,11 @@ function CorrectionPanel({ target, material, lot, entries, myId, onSave, onClose
   );
 }
 
-export default function EntryList({ catalog, materials, lots, entries, profilesById, canAdjust = false, myId = null, onSave }) {
+// focusPlan: { id, name } — 그 생산계획의 기록만 본다 (리포트 수정 후 "사용량을 다시 확인하세요"에서 열 때). 기간은 비워 전체.
+export default function EntryList({ catalog, materials, lots, entries, profilesById, canAdjust = false, myId = null, onSave, focusPlan = null }) {
   const today = getTodayStr();
-  const [from, setFrom] = useState(monthStart(today));
+  const [planFilter, setPlanFilter] = useState(() => focusPlan?.id || '');
+  const [from, setFrom] = useState(() => (focusPlan?.id ? '' : monthStart(today)));
   const [to, setTo] = useState(today);
   const [materialId, setMaterialId] = useState('');
   const [kind, setKind] = useState('');
@@ -96,8 +98,8 @@ export default function EntryList({ catalog, materials, lots, entries, profilesB
   const entryById = useMemo(() => new Map(entries.map(e => [e.id, e])), [entries]);
   const target = correcting ? entryById.get(correcting) : null;
   const rows = useMemo(
-    () => entriesInPeriod(entries, { from, to, materialId }).filter(e => !kind || e.kind === kind),
-    [entries, from, to, materialId, kind]
+    () => entriesInPeriod(entries, { from, to, materialId, planId: planFilter }).filter(e => !kind || e.kind === kind),
+    [entries, from, to, materialId, planFilter, kind]
   );
 
   const selected = materialId ? materialById.get(materialId) : null;
@@ -106,6 +108,18 @@ export default function EntryList({ catalog, materials, lots, entries, profilesB
   return (
     <div className="glass-card" style={cardStyle}>
       <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>기록 조회</h3>
+      {planFilter && (
+        <div role="status" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', padding: '10px 12px', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.4)', fontSize: '0.86rem' }}>
+          <span>
+            생산계획 <strong>{focusPlan?.id === planFilter && focusPlan?.name ? focusPlan.name : planFilter}</strong>의 기록만 보는 중입니다.
+            {canAdjust ? ' 실제와 다른 사용 기록은 "정정"으로 바로잡으세요.' : ' 정정은 수불부 정정·조정 권한자가 합니다.'}
+          </span>
+          <button type="button" className="btn-secondary" style={{ padding: '2px 10px', fontSize: '0.78rem' }}
+            onClick={() => { setPlanFilter(''); if (!from) setFrom(monthStart(today)); }}>
+            모든 기록 보기
+          </button>
+        </div>
+      )}
       <div style={gridStyle}>
         <Field label="시작">
           <input type="date" className="form-control" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />

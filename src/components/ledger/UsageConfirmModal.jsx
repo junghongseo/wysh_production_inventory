@@ -172,7 +172,18 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultD
     setReview(null);
   };
 
-  const reviewLines = review ? rows.map(r => {
+  // 수불부로 관리하는 원료가 없는 생산: 줄이 없는 확정 기록을 남겨 미확정으로 계속 남지 않게 한다 (설계 문서 8장 PR G)
+  const handleConfirmEmpty = () => {
+    const form = { date, lines: [] };
+    const errs = validateUsage(form, { startDate, today, allowEmpty: true });
+    setErrors(errs);
+    if (errs.length > 0) return;
+    const built = buildUsage(form, { planId: plan.id, source, sourceId, newId: newLedgerId, userId: myId });
+    save([{ kind: 'ledgerUsageConfirmation', payload: built.confirmation }]);
+    setSavedNote('수불부로 관리하는 원료가 없는 생산으로 확정했습니다.');
+  };
+
+  const reviewLines = review ?rows.map(r => {
     const unit = r.line.unit;
     if (r.effectiveStatus === USAGE_LINE_STATUS.noLot) return `${r.line.name}: 로트 없음 — 기록하지 않고 미확정으로 남김`;
     if (r.effectiveStatus === USAGE_LINE_STATUS.notUsed) return `${r.line.name}: 안 씀`;
@@ -205,6 +216,7 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultD
       return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <div><Badge tone="ok">사용량 확정됨</Badge></div>
+          {status.lineByMaterial.size === 0 && <div style={{ fontSize: '0.86rem' }}>수불부로 관리하는 원료가 없는 생산으로 확정했습니다.</div>}
           <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.86rem', lineHeight: 1.6 }}>
             {[...status.lineByMaterial.values()].map(l => {
               const m = catalogById.get(l.materialId);
@@ -241,6 +253,13 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultD
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <div style={hintStyle}>{text.empty}</div>
           {hasSkipped && <SkippedNotes skipped={skipped} />}
+          {suggestion && status.state === 'none' && (
+            <>
+              <div style={hintStyle}>기록할 원료가 없으면 "관리 원료 없음"으로 확정해 미확정 목록에서 뺄 수 있습니다. 레시피 연결을 고친 뒤라면 건너뛰고 다시 여세요.</div>
+              <ErrorList errors={errors} />
+              <div><button type="button" className="btn-secondary" onClick={handleConfirmEmpty}>관리 원료 없음으로 확정</button></div>
+            </>
+          )}
         </div>
       );
     }

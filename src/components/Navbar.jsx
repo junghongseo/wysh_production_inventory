@@ -2,14 +2,17 @@ import React from 'react';
 import { useWysh } from '../WyshContext';
 import { useAuth } from '../AuthContext';
 import { canViewTab, countUnconfirmedReports, countUnverifiedOutflows } from '../utils/permissions';
-import useLedgerAlertCount from './ledger/useLedgerAlertCount';
+import { usePendingUsages } from './ledger/ledgerStatusStore';
 
 const Navbar = ({ activeTab, setActiveTab, onOpenAppSettings, appSettingsModalOpen }) => {
   const { reports, inventory, materialCosts } = useWysh();
   const { profile, can } = useAuth();
   const isAdmin = can('admin');
   const showTab = (tab) => canViewTab(profile, tab);
-  const ledgerAlertCount = useLedgerAlertCount(showTab('ledger-view'), can('recipes.cost') ? materialCosts : []);
+  // 수불부 탭: 알림(안전 재고·임박·실사 필요) + 사용량 미확정 (수불부 권한자만 읽는다)
+  const ledgerStatus = usePendingUsages(showTab('ledger-view'), can('recipes.cost') ? materialCosts : undefined);
+  const ledgerAlertCount = ledgerStatus.alertCount;
+  const ledgerPendingCount = ledgerStatus.count;
 
   const visibleUnconfirmedReportsCount = countUnconfirmedReports(profile, reports);
   const unverifiedInventoryCount = countUnverifiedOutflows(profile, inventory);
@@ -145,8 +148,26 @@ const Navbar = ({ activeTab, setActiveTab, onOpenAppSettings, appSettingsModalOp
           </svg>
           <span className="nav-label">원료 수불부</span>
           <span className="nav-label-short">수불부</span>
+          {ledgerPendingCount > 0 && (
+            <span className="nav-badge" title="원료 사용량을 확정하지 않은 생산 (발효·병입 리포트, 반제품 계획)" style={{
+              backgroundColor: '#ef4444',
+              color: '#ffffff',
+              fontSize: '0.7rem',
+              padding: '2px 6px',
+              borderRadius: '10px',
+              fontWeight: 'bold',
+              marginLeft: '6px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 2px 4px rgba(239, 68, 68, 0.2)',
+              lineHeight: '1'
+            }}>
+              <span className="nav-badge-prefix">미확정 </span>{ledgerPendingCount}
+            </span>
+          )}
           {ledgerAlertCount > 0 && (
-            <span className="nav-badge" title="안전 재고 미만 원료 + 유통기한 임박 로트" style={{
+            <span className="nav-badge" title="안전 재고 미만 원료 + 유통기한 임박 로트 + 실사 필요 로트" style={{
               backgroundColor: '#f59e0b',
               color: '#ffffff',
               fontSize: '0.7rem',
