@@ -151,6 +151,75 @@ var computeIngredients = (ingredients = [], inputWeightG = 0) => {
     totalWeightSum
   };
 };
+var computeSubIngredientRecipe = (plan, products = []) => {
+  if (!plan) return null;
+  const subProduct = products.find(
+    (p) => p.id === plan.subProductId || p.id === plan.productId || (p.isSubIngredient || p.category === "sub_ingredient") && (plan.name?.includes(p.name) || p.name?.includes(plan.name))
+  );
+  const targetYogurt = products.find((p) => p.id === plan.targetYogurtProductId);
+  const targetYogurtQty = plan.targetYogurtQty || 0;
+  let subRatioInYogurt = 25;
+  if (targetYogurt && subProduct) {
+    const foundIng = targetYogurt.ingredients?.find(
+      (i) => i.subProductId === subProduct.id || i.name === subProduct.name || i.name.includes(subProduct.name) || subProduct.name.includes(i.name)
+    );
+    if (foundIng) {
+      subRatioInYogurt = Number(foundIng.ratio) || 25;
+    }
+  }
+  const yogurtWeightG = targetYogurt ? targetYogurt.weight || 130 : 130;
+  const subWeightPer1YogurtG = yogurtWeightG * (subRatioInYogurt / 100);
+  const subWeightPer20YogurtG = subWeightPer1YogurtG * 20;
+  const totalSubWeightG = subWeightPer1YogurtG * targetYogurtQty;
+  const subIngredients = subProduct ? subProduct.ingredients || [] : [];
+  const table1Items = subIngredients.map((ing) => {
+    const ratio = Number(ing.ratio) || 0;
+    const qtyG = subWeightPer1YogurtG * (ratio / 100);
+    return {
+      name: ing.name,
+      ratio,
+      displayG: formatQtyG(qtyG, ratio, ing.name?.includes("유산균")),
+      qtyKg: qtyG / 1e3
+    };
+  });
+  const table2Items = subIngredients.map((ing) => {
+    const ratio = Number(ing.ratio) || 0;
+    const qtyG = subWeightPer20YogurtG * (ratio / 100);
+    return {
+      name: ing.name,
+      ratio,
+      displayG: formatQtyG(qtyG, ratio, ing.name?.includes("유산균")),
+      qtyKg: qtyG / 1e3
+    };
+  });
+  const table3Items = subIngredients.map((ing) => {
+    const ratio = Number(ing.ratio) || 0;
+    const qtyG = totalSubWeightG * (ratio / 100);
+    return {
+      name: ing.name,
+      ratio,
+      displayG: formatQtyG(qtyG, ratio, ing.name?.includes("유산균")),
+      qtyKg: qtyG / 1e3
+    };
+  });
+  const subIngredientRatioSum = subIngredients.reduce((sum, ing) => sum + (Number(ing.ratio) || 0), 0);
+  return {
+    isSubIngredientPlan: true,
+    plan,
+    subProduct,
+    targetYogurt,
+    targetYogurtQty,
+    subRatioInYogurt,
+    yogurtWeightG,
+    subWeightPer1YogurtG,
+    subWeightPer20YogurtG,
+    totalSubWeightG,
+    subIngredientRatioSum,
+    table1Items,
+    table2Items,
+    table3Items
+  };
+};
 var computeStandardYogurtRecipe = (plan, products = []) => {
   if (!plan) return null;
   const planItems = plan.items && Array.isArray(plan.items) && plan.items.length > 0 ? plan.items : [{ productId: plan.productId, totalQty: plan.totalQty }];
@@ -365,12 +434,84 @@ var suggestFermentationUsage = (plan, products = [], catalog = []) => {
   });
   return collectUsage(rows, catalog);
 };
+var bottledCounts = (plan, report) => {
+  const d = report?.details || {};
+  const list = d.isMultiItem ? [d.item1, d.item2].filter(Boolean).map((it) => ({ productId: it.productId, count: it.count })) : [{ productId: d.productId || plan?.items?.[0]?.productId || plan?.productId, count: d.count }];
+  return list.map((x) => ({ productId: x.productId || null, count: Math.max(0, Number(x.count) || 0) })).filter((x) => x.productId);
+};
+var suggestBottlingUsage = (plan, report, products = [], catalog = []) => {
+  if (!plan || plan.planType === "sub_ingredient" || !report || report.type !== "bottling") return null;
+  const counts = bottledCounts(plan, report);
+  if (counts.length === 0) return null;
+  const items = counts.map((c) => ({ ...c, product: products.find((p) => p.id === c.productId) || null }));
+  if (items.some((it) => !it.product)) return null;
+  const byId = new Map(catalog.map((m) => [m.id, m]));
+  const lines = /* @__PURE__ */ new Map();
+  const skipped = { unlinked: [], excluded: [], countUnit: [], otherUnit: [], unconfigured: [] };
+  const note = (list, name) => {
+    if (name && !list.includes(name)) list.push(name);
+  };
+  items.forEach(({ product, count }) => {
+    const packaging = Array.isArray(product.packaging) ? product.packaging : [];
+    if (packaging.length === 0) {
+      note(skipped.unconfigured, product.name || product.id);
+      return;
+    }
+    packaging.forEach((item) => {
+      const material = item?.materialId ? byId.get(item.materialId) : null;
+      if (!material) {
+        note(skipped.unlinked, "단가표에 없는 부자재");
+        return;
+      }
+      if (material.ledgerExcluded) {
+        note(skipped.excluded, material.name);
+        return;
+      }
+      if (unitFamily(material.unit) !== "count") {
+        note(skipped.otherUnit, material.name);
+        return;
+      }
+      const prev = lines.get(material.id);
+      const raw = (prev ? prev.raw : 0) + (Number(item.qty) || 0) * count;
+      lines.set(material.id, { materialId: material.id, name: material.name, unit: material.unit, raw });
+    });
+  });
+  return {
+    lines: [...lines.values()].map(({ raw, ...l }) => ({ ...l, suggested: roundSuggest(raw) })).filter((l) => l.suggested > 0),
+    skipped
+  };
+};
+var suggestSemiUsage = (plan, products = [], catalog = []) => {
+  if (!plan || plan.planType !== "sub_ingredient") return null;
+  const recipe = computeSubIngredientRecipe(plan, products);
+  if (!recipe?.subProduct) return null;
+  const totalG = Number(recipe.totalSubWeightG) || 0;
+  const rows = (recipe.subProduct.ingredients || []).map((ing) => ({ ing, grams: totalG * ((Number(ing.ratio) || 0) / 100) }));
+  return collectUsage(rows, catalog);
+};
+var suggestUsageFor = (source, { plan, report = null, products = [], catalog = [] }) => {
+  if (source === "fermentation") return suggestFermentationUsage(plan, products, catalog);
+  if (source === "bottling") return suggestBottlingUsage(plan, report, products, catalog);
+  if (source === "semi") return suggestSemiUsage(plan, products, catalog);
+  throw new Error(`지원하지 않는 출처: ${source}`);
+};
 
 // src/utils/usageSuggestion.js
-var SERVER_SUGGEST_SOURCES = ["fermentation"];
+var SERVER_SUGGEST_SOURCES = ["fermentation", "bottling", "semi"];
+var REPORT_TYPE_OF_SOURCE = { fermentation: "fermentation", bottling: "bottling", semi: null };
+var RECIPE_COLUMNS_OF_SOURCE = {
+  fermentation: "product_id, ingredients",
+  bottling: "product_id, packaging",
+  semi: "product_id, ingredients"
+};
+var SKIPPED_KEYS = ["unlinked", "excluded", "countUnit", "otherUnit", "unconfigured"];
 var toResponse = (result) => {
   if (!result) return null;
   const names = (list) => Array.isArray(list) ? list.map(String) : [];
+  const skipped = {};
+  SKIPPED_KEYS.forEach((k) => {
+    skipped[k] = names(result.skipped?.[k]);
+  });
   return {
     lines: (result.lines || []).map((l) => ({
       materialId: l.materialId,
@@ -378,23 +519,26 @@ var toResponse = (result) => {
       unit: l.unit,
       suggested: l.suggested
     })),
-    skipped: {
-      unlinked: names(result.skipped?.unlinked),
-      excluded: names(result.skipped?.excluded),
-      countUnit: names(result.skipped?.countUnit)
-    }
+    skipped
   };
 };
-var suggestUsageFromRows = ({ source, planRow, productRows = [], recipeRows = [], catalogRows = [] }) => {
+var kstDateString = (now = /* @__PURE__ */ new Date()) => new Date(now.getTime() + 9 * 3600 * 1e3).toISOString().slice(0, 10);
+var semiPlanReady = (planRow, today) => !!planRow && planRow.plan_type === "sub_ingredient" && !!planRow.start_date && String(planRow.start_date) <= today;
+var mapReportRow = (r) => r ? { id: r.id, planId: r.plan_id, type: r.type, details: r.details || {} } : null;
+var suggestUsageFromRows = ({ source, planRow, reportRow = null, productRows = [], recipeRows = [], catalogRows = [] }) => {
   if (!SERVER_SUGGEST_SOURCES.includes(source)) throw new Error(`지원하지 않는 출처: ${source}`);
   if (!planRow) return null;
   const recipesById = new Map(recipeRows.map((r) => [r.product_id, r]));
   const products = productRows.map((p) => mapRemoteProduct(p, recipesById.get(p.id) || null, { canReadRecipes: true }));
   const plan = mapRemotePlan(planRow);
   const catalog = catalogRows.map(mapCatalogRow);
-  return toResponse(suggestFermentationUsage(plan, products, catalog));
+  return toResponse(suggestUsageFor(source, { plan, report: mapReportRow(reportRow), products, catalog }));
 };
 export {
+  RECIPE_COLUMNS_OF_SOURCE,
+  REPORT_TYPE_OF_SOURCE,
   SERVER_SUGGEST_SOURCES,
+  kstDateString,
+  semiPlanReady,
   suggestUsageFromRows
 };

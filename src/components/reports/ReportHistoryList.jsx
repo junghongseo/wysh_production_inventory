@@ -2,8 +2,8 @@ import React from 'react';
 import ReportHistoryItem from './ReportHistoryItem';
 import { REPORT_TYPE_NAMES } from './reportTypeLabels';
 
-// 원료 사용량을 확정하는 리포트 (원료 수불부 2단계). 병입은 다음 PR.
-const USAGE_REPORT_TYPES = ['fermentation'];
+// 원료 사용량을 확정하는 리포트 (원료 수불부 2단계): 발효(원재료)·병입(제품 부자재)
+const USAGE_REPORT_TYPES = ['fermentation', 'bottling'];
 
 // Left: 리포트 작성 이력 목록
 const ReportHistoryList = ({

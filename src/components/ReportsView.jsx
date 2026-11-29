@@ -14,7 +14,7 @@ import ReportViewStyles from './reports/ReportViewStyles';
 import PhGauge from './reports/PhGauge';
 import { REPORT_TYPE_NAMES } from './reports/reportTypeLabels';
 import UsageConfirmModal from './ledger/UsageConfirmModal';
-import { suggestFermentationUsage } from '../utils/materialLedger';
+import { suggestUsageFor } from '../utils/materialLedger';
 import { usageSuggestSource } from '../utils/permissions';
 import { fetchUsageSuggestion } from '../services/supabaseService';
 import {
@@ -32,11 +32,11 @@ const ReportsView = () => {
   const { plans, products, reports, addReport, updateReport, deleteReport, updateActualQty } = useWysh();
   const { can, profile } = useAuth();
   const canConfirmAll = can('reports.confirm');
-  // 원료 수불부: 발효 리포트 제출 뒤 원료 사용량 확정 (수불부 권한).
+  // 원료 수불부: 발효(원재료)·병입(제품 부자재) 리포트 제출 뒤 사용량 확정 (수불부 권한).
   // 제안값은 배합 데이터가 있으면 앱에서, 없으면 서버가 원료별 합계만 계산한다 (설계 문서 7장).
   const suggestSource = usageSuggestSource(profile);
   const canConfirmUsage = suggestSource !== null;
-  const [usageTarget, setUsageTarget] = useState(null); // { planId, reportId }
+  const [usageTarget, setUsageTarget] = useState(null); // { planId, reportId, source: 'fermentation' | 'bottling' }
   const myName = profile?.display_name || '';
 
   const lastInitializedPlanIdRef = useRef(null);
@@ -513,8 +513,9 @@ const ReportsView = () => {
 
         alert('병입 리포트가 성공적으로 수정되었습니다.');
       } else {
-        addReport(reportData);
+        const created = addReport(reportData);
         alert('병입 리포트가 성공적으로 등록되었습니다. (관리자 승인 대기 상태)');
+        if (canConfirmUsage && created) setUsageTarget({ planId: created.planId, reportId: created.id, source: 'bottling' });
       }
 
       handleResetForm();
@@ -623,7 +624,7 @@ const ReportsView = () => {
     } else {
       const created = addReport(reportData);
       alert('발효 리포트가 안전하게 등록되었습니다.');
-      if (canConfirmUsage && created) setUsageTarget({ planId: created.planId, reportId: created.id });
+      if (canConfirmUsage && created) setUsageTarget({ planId: created.planId, reportId: created.id, source: 'fermentation' });
     }
 
     handleResetForm();
@@ -675,20 +676,25 @@ const ReportsView = () => {
     }
   };
 
-  // 원료 사용 확정 대상 계획과 제안값 (발효: 생산계획 배합 계산값)
+  // 원료 사용 확정 대상 계획과 제안값 (발효: 생산계획 배합 계산값, 병입: 병입 수량 × 제품 부자재 구성)
   const usageTargetPlan = useMemo(
     () => (usageTarget ? plans.find(p => p.id === usageTarget.planId) || null : null),
     [usageTarget, plans]
   );
-  const suggestUsage = useCallback(
-    (catalog) => suggestFermentationUsage(usageTargetPlan, products, catalog),
-    [usageTargetPlan, products]
-  );
   const usageTargetPlanId = usageTarget?.planId;
   const usageTargetReportId = usageTarget?.reportId;
+  const usageSource = usageTarget?.source || 'fermentation';
+  const usageTargetReport = useMemo(
+    () => (usageTargetReportId ? reports.find(r => r.id === usageTargetReportId) || null : null),
+    [usageTargetReportId, reports]
+  );
+  const suggestUsage = useCallback(
+    (catalog) => suggestUsageFor(usageSource, { plan: usageTargetPlan, report: usageTargetReport, products, catalog }),
+    [usageSource, usageTargetPlan, usageTargetReport, products]
+  );
   const fetchServerSuggestion = useCallback(
-    () => fetchUsageSuggestion({ source: 'fermentation', planId: usageTargetPlanId, reportId: usageTargetReportId }),
-    [usageTargetPlanId, usageTargetReportId]
+    () => fetchUsageSuggestion({ source: usageSource, planId: usageTargetPlanId, reportId: usageTargetReportId }),
+    [usageSource, usageTargetPlanId, usageTargetReportId]
   );
 
   // Filtered reports list
@@ -745,7 +751,7 @@ const ReportsView = () => {
           onSelect={handleSelectReport}
           onConfirm={handleConfirmReport}
           onDelete={handleDelete}
-          onConfirmUsage={canConfirmUsage ? (rep) => setUsageTarget({ planId: rep.planId, reportId: rep.id }) : null}
+          onConfirmUsage={canConfirmUsage ? (rep) => setUsageTarget({ planId: rep.planId, reportId: rep.id, source: rep.type }) : null}
         />
 
         {/* Right: Report Form */}
@@ -954,15 +960,17 @@ const ReportsView = () => {
       />
 
       <UsageConfirmModal
+        key={`${usageSource}:${usageTargetReportId || ''}`}
         isOpen={!!usageTargetPlan}
         onClose={() => setUsageTarget(null)}
         plan={usageTargetPlan}
         planLabel={usageTargetPlan?.name}
-        source="fermentation"
+        source={usageSource}
         sourceId={usageTarget?.reportId}
+        defaultDate={usageSource === 'bottling' ? usageTargetPlan?.bottlingDate : undefined}
         suggest={suggestSource === 'local' ? suggestUsage : null}
         fetchSuggestion={suggestSource === 'server' ? fetchServerSuggestion : null}
-        title="발효 리포트 · 원료 사용 확정"
+        title={usageSource === 'bottling' ? '병입 리포트 · 부자재 사용 확정' : '발효 리포트 · 원료 사용 확정'}
       />
     </div>
   );

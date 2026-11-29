@@ -10,7 +10,7 @@ import {
   mergeCatalogSettings, canChangeUnit, correctedIds, correctionBlocker, signedQuantityFor, validateCorrection, buildCorrection,
   lotBalancesAsOf, validateStocktake, buildStocktake, lastStocktakeDate, stocktakeReminder, ledgerAlerts,
   monthlyLedger, monthlyLedgerSheetRows, monthlyRowNote, MONTHLY_LEDGER_HEADER,
-  suggestFermentationUsage, usableLots, allocateLots, overdrawnLots, validateUsage, buildUsage, usageStatus, plansWithUsage,
+  suggestFermentationUsage, suggestBottlingUsage, suggestSemiUsage, suggestUsageFor, bottledCounts, usableLots, allocateLots, overdrawnLots, validateUsage, buildUsage, usageStatus, plansWithUsage,
   rowToConfirmation, confirmationToRow, USAGE_LINE_STATUS
 } from './materialLedger.js';
 import { FEATURE_PERMISSIONS, MENU_PERMISSIONS, can } from './permissions.js';
@@ -378,6 +378,63 @@ assert(sg.skipped.unlinked.join() === '바닐라' && sg.skipped.countUnit.join()
 assert(suggestFermentationUsage({ planType: 'sub_ingredient' }, sgProducts, sgCatalog) === null, '반제품 계획은 발효 제안 없음');
 const sgSingle = suggestFermentationUsage({ id: 'p2', productId: 'base', totalQty: 5 }, sgProducts, sgCatalog);
 assert(sgSingle.lines.find(l => l.materialId === 'm-milk').suggested === 900, '단일 품목 계획 (items 없음)');
+
+console.log('\n[suggestBottlingUsage]');
+const btCatalog = [
+  { id: 'm-bottle', name: '병', unit: '개' },
+  { id: 'm-cap', name: '뚜껑', unit: '개' },
+  { id: 'm-label', name: '라벨', unit: '장' },
+  { id: 'm-tape', name: '테이프', unit: 'g' },
+  { id: 'm-ice', name: '아이스팩', unit: '개', ledgerExcluded: true }
+];
+const btProducts = [
+  { id: 'base', name: '위시그릭', packaging: [{ materialId: 'm-bottle', qty: 1 }, { materialId: 'm-cap', qty: 1 }, { materialId: 'm-label', qty: 2 }] },
+  { id: 'fl', name: '위시크림', packaging: [{ materialId: 'm-bottle', qty: 1 }, { materialId: 'm-cap', qty: 1 }, { materialId: 'm-tape', qty: 3 },
+    { materialId: 'm-ice', qty: 1 }, { materialId: 'm-gone', qty: 1 }] },
+  { id: 'nopack', name: '구성없음', packaging: null }
+];
+const btPlan = { id: 'plan1', items: [{ productId: 'base', totalQty: 10 }, { productId: 'fl', totalQty: 10 }] };
+const btMulti = { type: 'bottling', planId: 'plan1', details: { isMultiItem: true,
+  item1: { productId: 'base', count: 12, deduct: 2 }, item2: { productId: 'fl', count: 8 } } };
+assert(bottledCounts(btPlan, btMulti).map(c => `${c.productId}:${c.count}`).join() === 'base:12,fl:8', '2종 병입 수량 (차감 전 병입 수량)');
+const bt = suggestBottlingUsage(btPlan, btMulti, btProducts, btCatalog);
+const btQty = (id) => bt.lines.find(l => l.materialId === id)?.suggested;
+assert(btQty('m-bottle') === 20 && btQty('m-cap') === 20, '2종 동시 병입은 품목별 합산 (12 + 8)');
+assert(btQty('m-label') === 24, '개 계열 단위(장)도 수량 × 구성');
+assert(bt.lines.length === 3, '개 단위 아님·관리 제외·단가표에 없는 부자재는 빠짐');
+assert(bt.skipped.otherUnit.join() === '테이프' && bt.skipped.excluded.join() === '아이스팩' && bt.skipped.unlinked.join() === '단가표에 없는 부자재', '빠진 부자재 알림');
+const btSingle = suggestBottlingUsage({ id: 'p2', items: [{ productId: 'base' }] }, { type: 'bottling', details: { count: 5 } }, btProducts, btCatalog);
+assert(btSingle.lines.find(l => l.materialId === 'm-bottle').suggested === 5, '단일 품목은 계획 첫 품목 × details.count');
+const btNoPack = suggestBottlingUsage({ id: 'p3', items: [{ productId: 'nopack' }] }, { type: 'bottling', details: { productId: 'nopack', count: 5 } }, btProducts, btCatalog);
+assert(btNoPack.lines.length === 0 && btNoPack.skipped.unconfigured.join() === '구성없음', '부자재 구성이 없는 제품은 알림');
+assert(suggestBottlingUsage(btPlan, { ...btMulti, type: 'fermentation' }, btProducts, btCatalog) === null, '병입 리포트가 아니면 null');
+assert(suggestBottlingUsage({ id: 'p4', items: [{ productId: 'missing' }] }, { type: 'bottling', details: { count: 3 } }, btProducts, btCatalog) === null, '병입 제품을 찾지 못하면 null');
+assert(suggestBottlingUsage({ planType: 'sub_ingredient' }, btMulti, btProducts, btCatalog) === null, '반제품 계획은 병입 제안 없음');
+
+console.log('\n[suggestSemiUsage]');
+const smCatalog = [
+  { id: 'm-straw', name: '딸기', unit: 'kg' },
+  { id: 'm-sugar', name: '설탕', unit: 'g' },
+  { id: 'm-pectin', name: '펙틴', unit: '개' }
+];
+const smProducts = [
+  { id: 'yog', name: '딸기요거트', weight: 200, ingredients: [{ name: '딸기잼', ratio: 20, subProductId: 'jam' }] },
+  { id: 'jam', name: '딸기잼', isSubIngredient: true, ingredients: [
+    { name: '딸기', ratio: 60, materialId: 'm-straw' }, { name: '설탕', ratio: 30, materialId: 'm-sugar' },
+    { name: '정제수', ratio: 5, materialId: '__free__' }, { name: '펙틴', ratio: 5, materialId: 'm-pectin' }] }
+];
+const smPlan = { id: 'sp1', planType: 'sub_ingredient', subProductId: 'jam', targetYogurtProductId: 'yog', targetYogurtQty: 100 };
+const sm = suggestSemiUsage(smPlan, smProducts, smCatalog);
+// 요거트 1개 200 g × 반제품 20% = 40 g → 100개분 4000 g (딸기 60%, 설탕 30%)
+assert(sm.lines.find(l => l.materialId === 'm-straw').suggested === 2400 && sm.lines.find(l => l.materialId === 'm-sugar').suggested === 1200, '반제품 배합 계산값 (계획 총량분)');
+assert(sm.lines.length === 2 && sm.skipped.countUnit.join() === '펙틴', '무상·개 단위는 빠짐');
+assert(suggestSemiUsage({ ...smPlan, planType: 'yogurt' }, smProducts, smCatalog) === null, '요거트 계획은 반제품 제안 없음');
+assert(suggestSemiUsage({ ...smPlan, subProductId: 'none', name: '없는반제품' }, smProducts, smCatalog) === null, '반제품을 찾지 못하면 null');
+assert(JSON.stringify(suggestUsageFor('semi', { plan: smPlan, products: smProducts, catalog: smCatalog })) === JSON.stringify(sm), '출처별 입구 (반제품)');
+assert(JSON.stringify(suggestUsageFor('bottling', { plan: btPlan, report: btMulti, products: btProducts, catalog: btCatalog })) === JSON.stringify(bt), '출처별 입구 (병입)');
+let sfThrew = false;
+try { suggestUsageFor('shipping', { plan: btPlan }); } catch { sfThrew = true; }
+assert(sfThrew, '출처별 입구: 지원하지 않는 출처는 거부');
 
 console.log('\n[usableLots · allocateLots]');
 const alLots = [

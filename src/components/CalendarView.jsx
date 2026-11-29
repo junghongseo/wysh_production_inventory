@@ -6,6 +6,10 @@ import { useAuth } from '../AuthContext';
 import { calculateItemStock } from '../utils/stockUtils';
 import useIsMobile from '../hooks/useIsMobile';
 import CalendarMobileAgenda from './calendar/CalendarMobileAgenda';
+import UsageConfirmModal from './ledger/UsageConfirmModal';
+import { suggestSemiUsage } from '../utils/materialLedger';
+import { usageSuggestSource } from '../utils/permissions';
+import { fetchUsageSuggestion } from '../services/supabaseService';
 
 const EVENT_COLORS = ['blue', 'black', 'purple', 'brown', 'indigo', 'orange', 'red', 'pink', 'teal', 'green', 'gray', 'yellow'];
 
@@ -26,7 +30,11 @@ const CalendarView = ({
   onDeletePlan,
   onOpenNoteModal
 }) => {
-  const { can } = useAuth();
+  const { can, profile } = useAuth();
+  // 원료 수불부: 반제품 계획의 원료 사용 확정 (반제품 계획에는 리포트가 없어 계획 상세의 버튼으로 연다).
+  // 제안값은 배합 데이터가 있으면 앱에서, 없으면 서버가 원료별 합계만 계산한다 (설계 문서 7장).
+  const usageSource = usageSuggestSource(profile);
+  const [usagePlanId, setUsagePlanId] = useState(null);
   const canManagePlans = can('calendar.plans');
   const canViewRecipe = can('calendar.recipe');
   const canEditNotes = can('calendar.notes');
@@ -402,6 +410,16 @@ const CalendarView = ({
     onOpenNoteModal(dateStr, existing);
   }, [calendarNotes, onOpenNoteModal]);
 
+  // 반제품 원료 사용 확정 (설계 문서 4장: 반제품 배합 계산값을 제안)
+  const usagePlan = useMemo(() => (usagePlanId ? plans.find(p => p.id === usagePlanId) || null : null), [usagePlanId, plans]);
+  const suggestSemi = useCallback((catalog) => suggestSemiUsage(usagePlan, products, catalog), [usagePlan, products]);
+  const fetchSemiSuggestion = useCallback(
+    () => fetchUsageSuggestion({ source: 'semi', planId: usagePlanId }),
+    [usagePlanId]
+  );
+  // 생산 시작일이 오늘이거나 지난 반제품 계획에만 버튼을 둔다 (서버 계산 조건과 같다)
+  const canConfirmSemiUsage = (plan) => usageSource !== null && !!plan?.startDate && plan.startDate <= getTodayStr();
+
   return (
     <div className="dashboard-grid">
       {/* Left: Calendar Area */}
@@ -720,6 +738,15 @@ const CalendarView = ({
                     )}
                   </div>
 
+                  {canConfirmSemiUsage(selectedPlanDetails.plan) && (
+                    <div style={{ marginTop: '16px' }}>
+                      <button type="button" className="btn-secondary" onClick={() => setUsagePlanId(selectedPlanDetails.plan.id)}
+                        style={{ width: '100%', justifyContent: 'center', fontSize: '0.85rem', padding: '8px 4px', fontWeight: 700 }}>
+                        생산 완료 · 원료 사용 확정
+                      </button>
+                    </div>
+                  )}
+
                   {(canManagePlans || canViewRecipe) && (
                     <div style={{ marginTop: '16px', display: 'flex', gap: '10px' }}>
                       {canViewRecipe && (
@@ -994,6 +1021,19 @@ const CalendarView = ({
       </div>
       </>
       )}
+
+      <UsageConfirmModal
+        key={usagePlanId || ''}
+        isOpen={!!usagePlan}
+        onClose={() => setUsagePlanId(null)}
+        plan={usagePlan}
+        planLabel={usagePlan?.name}
+        source="semi"
+        sourceId={null}
+        suggest={usageSource === 'local' ? suggestSemi : null}
+        fetchSuggestion={usageSource === 'server' ? fetchSemiSuggestion : null}
+        title="반제품 생산 · 원료 사용 확정"
+      />
     </div>
   );
 };
