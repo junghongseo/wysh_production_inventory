@@ -9,6 +9,7 @@ import {
   validatePassword,
   resolveWorkerName,
   canReadRecipeData,
+  canConfirmMaterialUsage,
   ADMIN_ONLY
 } from './permissions.js';
 
@@ -45,6 +46,13 @@ assert(canReadRecipeData(user(['menu.calendar', 'calendar.plans'])) === true, '�
 assert(canReadRecipeData(user(['menu.recipes'])) === true, '레시피 설정: 배합 데이터');
 assert(canReadRecipeData(user(['calendar.plans'])) === false, '캘린더 없이 생산계획 관리는 무효');
 assert(canReadRecipeData(user([], { is_admin: true })) === true, '관리자');
+
+console.log('\n[canConfirmMaterialUsage]');
+assert(canConfirmMaterialUsage(user(['menu.ledger', 'menu.calendar'])) === false, '수불부만: 배합이 없어 제안값을 계산할 수 없음');
+assert(canConfirmMaterialUsage(user(['menu.ledger', 'menu.calendar', 'calendar.recipe'])) === true, '수불부 + 배합표 보기');
+assert(canConfirmMaterialUsage(user(['menu.ledger', 'menu.recipes'])) === true, '수불부 + 레시피 설정');
+assert(canConfirmMaterialUsage(user(['menu.calendar', 'calendar.recipe'])) === false, '배합만: 수불부 권한 없음');
+assert(canConfirmMaterialUsage(user([], { is_admin: true })) === true, '관리자');
 
 console.log('\n[tabs]');
 assert(canViewTab(user(['menu.orders']), 'order-view') === true, '주문 탭');

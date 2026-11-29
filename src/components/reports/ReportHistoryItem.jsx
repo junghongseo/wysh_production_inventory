@@ -121,7 +121,7 @@ const SensorySummary = ({ details }) => (
 );
 
 // 리포트 이력 카드 1건
-const ReportHistoryItem = ({ rep, isSelected, planName, productColor, canConfirmAll, onSelect, onConfirm, onDelete }) => {
+const ReportHistoryItem = ({ rep, isSelected, planName, productColor, canConfirmAll, onSelect, onConfirm, onDelete, onConfirmUsage }) => {
   const { profilesById } = useAuth();
   // 실제로 입력한 계정 (과거 기록은 없음 → 확인자 텍스트만 표시)
   const enteredBy = rep.createdBy ? profilesById[rep.createdBy]?.display_name || null : null;
@@ -178,6 +178,17 @@ const ReportHistoryItem = ({ rep, isSelected, planName, productColor, canConfirm
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+          {/* 원료 수불부: 사용량 확정 (수불부 권한자만 onConfirmUsage 가 넘어온다) */}
+          {onConfirmUsage && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={(e) => { e.stopPropagation(); onConfirmUsage(rep); }}
+              style={{ padding: '3px 9px', fontSize: '0.75rem', borderRadius: '6px', fontWeight: 700, whiteSpace: 'nowrap' }}
+            >
+              원료 사용
+            </button>
+          )}
           {(canConfirmAll || rep.type === 'sensory') && !rep.confirmed && (
             <button
               className="btn-primary"

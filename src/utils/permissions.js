@@ -58,6 +58,11 @@ export const can = (profile, permission) => {
 export const canReadRecipeData = (profile) =>
   can(profile, 'calendar.recipe') || can(profile, 'menu.recipes') || can(profile, 'calendar.plans');
 
+// 원료 사용량 확정(수불부 2단계): 수불부 권한 + 배합 데이터. 제안값을 배합 비율로 계산하므로
+// 배합을 받지 못하는 사용자는 확정 화면을 쓸 수 없다 (설계 문서 7장).
+export const canConfirmMaterialUsage = (profile) =>
+  can(profile, 'menu.ledger') && canReadRecipeData(profile);
+
 // 탭 순서는 내비게이션 순서와 같다. team-view 는 관리자 전용.
 export const TAB_PERMISSIONS = {
   'calendar-view': 'menu.calendar',
