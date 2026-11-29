@@ -714,3 +714,41 @@ export const fetchUsageSuggestion = async ({ source, planId, reportId }) => {
     return { error: e?.message || '요청에 실패했습니다.', code: 'request_failed' };
   }
 };
+
+// --- 3단계: 출고 포장재 (supabase_material_ledger_phase3_migration.sql) ---
+
+/**
+ * 박스 규칙표. 표가 아직 없으면 { rows: [], missing: true }.
+ * 읽기는 수불부·주문 권한 (그 밖에는 RLS 가 빈 결과를 준다).
+ */
+export const fetchShippingPackRules = async () => {
+  if (!supabase) throw new Error('Supabase client not initialized');
+  const { data, error } = await supabase.from('shipping_pack_rules').select('*').order('capacity').order('id');
+  if (error) {
+    if (isMissingObject(error)) return { rows: [], missing: true };
+    throw error;
+  }
+  return { rows: data || [], missing: false };
+};
+
+/** 박스 규칙 저장 (설정 표라 같은 id 는 덮어쓴다). 쓰기는 수불부 권한 */
+export const pushShippingPackRule = async (row) => {
+  if (!supabase) return { ok: false, retryable: true };
+  try {
+    const { error } = await supabase.from('shipping_pack_rules').upsert(row);
+    return settle('Supabase Push Error (shipping_pack_rules):', error);
+  } catch (e) {
+    return settle('Supabase Push Error (shipping_pack_rules):', e);
+  }
+};
+
+/** 주문 상품명 연결표. 표가 아직 없으면 { rows: [], missing: true } */
+export const fetchOrderItemMappings = async () => {
+  if (!supabase) throw new Error('Supabase client not initialized');
+  const { data, error } = await supabase.from('order_item_mappings').select('*').order('order_name');
+  if (error) {
+    if (isMissingObject(error)) return { rows: [], missing: true };
+    throw error;
+  }
+  return { rows: data || [], missing: false };
+};
