@@ -1,5 +1,5 @@
 // 원료 사용 확정 (설계 문서 4장): 계산값을 제안하고 작업자가 실제 사용량으로 고쳐 확정한다.
-// 로트는 유통기한 빠른 순으로 자동 배정하고 바꿀 수 있다. 장부보다 많이 써도 막지 않고 경고(실사 필요)한다.
+// 로트는 소비기한 빠른 순으로 자동 배정하고 바꿀 수 있다. 장부보다 많이 써도 막지 않고 경고(실사 필요)한다.
 // 로트가 없는 원료는 기록하지 못하고 "미확정"으로 남는다. 건너뛰면 확정하지 않은 채로 닫힌다.
 // 수불부 데이터는 이 화면을 열 때 서버에서 읽는다(전체 동기화에 넣지 않음).
 import React, { useEffect, useMemo, useState } from 'react';
@@ -359,7 +359,7 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultD
                             <thead>
                               <tr>
                                 <th style={thStyle}>로트</th>
-                                <th style={thStyle}>유통기한</th>
+                                <th style={thStyle}>소비기한</th>
                                 <th style={{ ...thStyle, textAlign: 'right' }}>장부 잔량</th>
                                 <th style={thStyle}>사용량</th>
                               </tr>

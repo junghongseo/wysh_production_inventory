@@ -45,7 +45,7 @@ export const filterAiContext = (data, todayStr, windowDays = CONTEXT_WINDOW_DAYS
       .concat((p.items || []).flatMap(it => [it?.bottlingDate, it?.shippingLimit, it?.expiryDate]))
       .map(day)
       .filter(Boolean);
-    // 기간 안에 시작했거나, 아직 출고 기한·유통기한이 남은(진행 중인) 계획
+    // 기간 안에 시작했거나, 아직 출고 기한·소비기한이 남은(진행 중인) 계획
     return day(p.start_date) >= cutoff || dates.some(d => d >= todayStr);
   });
   const planIds = new Set(plans.map(p => p.id));

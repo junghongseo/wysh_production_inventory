@@ -126,11 +126,11 @@ const prices = [
   { id: 'p3', lotId: 'L2', priceVatInclusive: 130, createdAt: null }
 ];
 const summary = summarizeLots(lots.filter(l => l.materialId === 'a'), entries, prices);
-assert(summary.map(l => l.id).join() === 'L2,L1', '유통기한 빠른 순');
+assert(summary.map(l => l.id).join() === 'L2,L1', '소비기한 빠른 순');
 assert(summary[0].price.priceVatInclusive === 130 && summary[1].price === null, '최근 단가(대기 중이 가장 최근), 없으면 null');
 assert(latestLotPrices(prices.slice(0, 2)).get('L2').id === 'p2', '저장된 단가 중 가장 최근');
 const mats = materialSummaries(catalog, lots, entries);
-assert(mats[0].openLotCount === 1 && mats[0].nearestExpiry === '2027-01-01' && mats[0].hasRecords, '원료 현황: 남은 로트·임박 유통기한');
+assert(mats[0].openLotCount === 1 && mats[0].nearestExpiry === '2027-01-01' && mats[0].hasRecords, '원료 현황: 남은 로트·임박 소비기한');
 assert(mats[2].openLotCount === 0 && mats[2].nearestExpiry === null && mats[2].hasRecords, '부적합 로트는 남은 로트가 아님');
 assert(mats[1].hasRecords === false && mats[1].balance === 0, '기록 없는 원료');
 
@@ -167,8 +167,8 @@ assert(inputToBase('2', 'package', milk) === 50000 && inputToBase('1.5', 'base',
 assert(validateReceipt(goodForm, milk, { startDate: '2026-12-01', today: '2026-12-02' }).length === 0, '올바른 입고');
 assert(validateReceipt({ ...goodForm, receivedDate: '2026-11-30' }, milk, { startDate: '2026-12-01' }).some(e => e.includes('시작일')), '시작일 이전 입고 불가');
 assert(validateReceipt({ ...goodForm, receivedDate: '2026-12-03' }, milk, { today: '2026-12-02' }).length === 1, '미래 입고일 불가');
-assert(validateReceipt({ ...goodForm, expiryDate: '' }, milk).some(e => e.includes('유통기한')), '유통기한 필수');
-assert(validateReceipt({ ...goodForm, expiryDate: '2026-12-01' }, milk).length === 1, '유통기한 < 입고일 불가');
+assert(validateReceipt({ ...goodForm, expiryDate: '' }, milk).some(e => e.includes('소비기한')), '소비기한 필수');
+assert(validateReceipt({ ...goodForm, expiryDate: '2026-12-01' }, milk).length === 1, '소비기한 < 입고일 불가');
 assert(validateReceipt({ ...goodForm, manufacturedDate: '2026-12-05' }, milk).length === 1, '제조일자 > 입고일 불가');
 assert(validateReceipt({ ...goodForm, qty: '0' }, milk).length === 1, '수량 0 불가');
 assert(validateReceipt(goodForm, { ...milk, packageQty: 0 }).some(e => e.includes('포장 용량')), '포장 용량 없으면 포장 단위 불가');
@@ -199,7 +199,7 @@ const rows = [
 ];
 assert(validateOpening(rows, milk, { startDate: '2026-12-01', entries: [], today: '2026-12-01' }).length === 0, '올바른 기초 재고');
 assert(validateOpening([], milk, { startDate: '2026-12-01' }).length === 1, '로트 한 줄 이상');
-assert(validateOpening([{ ...rows[0], expiryDate: '', qty: '0' }], milk, { startDate: '2026-12-01' }).length === 2, '줄마다 유통기한·수량 검사');
+assert(validateOpening([{ ...rows[0], expiryDate: '', qty: '0' }], milk, { startDate: '2026-12-01' }).length === 2, '줄마다 소비기한·수량 검사');
 assert(validateOpening(rows, milk, { startDate: '2026-12-05', entries }).length === 1, '시작일과 다른 날 불가');
 const opening = buildOpening(rows, milk, { startDate: '2026-12-01', newId, userId: 'u1' });
 assert(opening.length === 3 && opening.every(o => o.lot.isOpening && o.lot.receivedDate === '2026-12-01' && o.lot.status === 'accepted'), '기초 재고 로트');
@@ -347,11 +347,11 @@ const ml = monthlyLedger(mlMat, mlLots, mlEntries, '2026-12', (id) => names[id])
 assert(ml.carried === 1000 && ml.closing === 1500 && ml.rows.length === 3, '전월 이월·월말 잔량·그달 기록만');
 assert(ml.rows.map(r => r.balance).join() === '1500,1200,1500', '줄마다 잔량');
 assert(ml.rows[0].checker === '검사자' && ml.rows[1].checker === '작업자' && ml.rows[2].checker === '대표', '확인자: 입고는 검사자, 그 밖은 작성자');
-assert(ml.rows[1].corrected === true && ml.rows[2].kindLabel === '정정' && ml.rows[0].lotNo === 'A' && ml.rows[0].expiryDate === '2027-01-10', '정정 표시·로트·유통기한');
+assert(ml.rows[1].corrected === true && ml.rows[2].kindLabel === '정정' && ml.rows[0].lotNo === 'A' && ml.rows[0].expiryDate === '2027-01-10', '정정 표시·로트·소비기한');
 assert(ml.totalIn === 800 && ml.totalOut === 300, '들어옴·나감 합계');
 assert(monthlyLedger(mlMat, mlLots, mlEntries, 'bad') === null, '잘못된 월');
 const sheet = monthlyLedgerSheetRows(ml);
-assert(sheet[1].join() === MONTHLY_LEDGER_HEADER.join() && MONTHLY_LEDGER_HEADER.slice(0, 7).join() === '일자,구분,수량,잔량,로트,유통기한,확인자', '엑셀 머리글');
+assert(sheet[1].join() === MONTHLY_LEDGER_HEADER.join() && MONTHLY_LEDGER_HEADER.slice(0, 7).join() === '일자,구분,수량,잔량,로트,소비기한,확인자', '엑셀 머리글');
 assert(sheet[2][1] === '전월 이월' && sheet[2][3] === 1000 && sheet.length === 2 + 1 + 3 + 1, '이월 줄과 합계 줄');
 assert(sheet[4][7] === '정정됨' && sheet[5][7] === '오기' && sheet[0][0].includes('단위 g'), '비고·단위');
 assert(monthlyRowNote({ corrected: true, reason: 'x' }) === '정정됨 · x', '비고 합치기');
@@ -458,10 +458,10 @@ const alEntries = [
   { id: 'e4', lotId: 'L1', materialId: 'm1', entryDate: '2026-12-05', kind: 'use', quantity: -100 }
 ];
 const usable = usableLots('m1', alLots, alEntries, '2026-12-01');
-assert(usable.map(l => l.id).join() === 'L2,L1', '정상·그날까지 입고된 로트만, 유통기한 빠른 순');
+assert(usable.map(l => l.id).join() === 'L2,L1', '정상·그날까지 입고된 로트만, 소비기한 빠른 순');
 assert(usable.find(l => l.id === 'L1').available === 400, '그날 뒤에 쓴 양도 넘지 않게 (min(그날 잔량, 지금 잔량))');
 const a1 = allocateLots(600, usable);
-assert(a1.allocations.map(a => `${a.lotId}:${a.qty}`).join() === 'L2:300,L1:300' && a1.overdraw === 0 && !a1.noLot, '유통기한 빠른 로트부터 나눠 배정');
+assert(a1.allocations.map(a => `${a.lotId}:${a.qty}`).join() === 'L2:300,L1:300' && a1.overdraw === 0 && !a1.noLot, '소비기한 빠른 로트부터 나눠 배정');
 const a2 = allocateLots(1000, usable);
 assert(a2.allocations.map(a => `${a.lotId}:${a.qty}`).join() === 'L2:300,L1:700' && a2.overdraw === 300, '장부보다 많으면 막지 않고 마지막 로트에 얹음');
 assert(overdrawnLots(a2.allocations, usable).map(x => `${x.lotId}:${x.over}`).join() === 'L1:300', '초과 로트 (실사 필요)');
@@ -471,7 +471,7 @@ const zeroLots = usableLots('m1', alLots, [
   { id: 'z2', lotId: 'L1', materialId: 'm1', entryDate: '2026-11-02', kind: 'use', quantity: -5 }
 ], '2026-12-01');
 const a3 = allocateLots(50, zeroLots);
-assert(a3.allocations.length === 1 && a3.allocations[0].lotId === 'L1' && a3.overdraw === 50, '잔량이 모두 0 이면 유통기한이 가장 늦은 로트에 얹음');
+assert(a3.allocations.length === 1 && a3.allocations[0].lotId === 'L1' && a3.overdraw === 50, '잔량이 모두 0 이면 소비기한이 가장 늦은 로트에 얹음');
 assert(allocateLots(0, usable).allocations.length === 0, '0 은 배정 없음');
 
 console.log('\n[validateUsage · buildUsage]');

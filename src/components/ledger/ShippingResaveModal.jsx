@@ -164,7 +164,7 @@ export default function ShippingResaveModal({ plan, chartDate, suggest, suggestP
         </div>
         <div style={hintStyle}>
           바뀐 포장재마다 이전 사용 기록을 정확히 취소하는 정정 기록과 새 수량의 사용 기록을 남깁니다 (사유: {RESAVE_REASON}). 새 수량이 0이면 취소만 합니다.
-          로트는 유통기한 빠른 순으로 다시 배정합니다. 로트를 직접 고르려면 저장한 뒤 원료 수불부 탭 "기록 조회·정정"에서 바로잡으세요.
+          로트는 소비기한 빠른 순으로 다시 배정합니다. 로트를 직접 고르려면 저장한 뒤 원료 수불부 탭 "기록 조회·정정"에서 바로잡으세요.
         </div>
         {!canCorrect && (
           <ErrorList errors={['정정 기록은 "수불부 정정·조정" 권한자만 남길 수 있습니다. 권한자에게 원료 수불부 탭 "기록 조회·정정"에서 이 날짜의 출고표 기록을 바로잡아 달라고 알려 주세요.']} />

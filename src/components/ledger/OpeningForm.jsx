@@ -1,4 +1,4 @@
-// 기초 재고 (정정·조정 권한): 시작일 하루에 실제로 센 재고를 로트(유통기한)별로 입력한다.
+// 기초 재고 (정정·조정 권한): 시작일 하루에 실제로 센 재고를 로트(소비기한)별로 입력한다.
 // 시작일은 따로 저장하지 않고 첫 기초 재고 기록의 일자가 시작일이 된다.
 import React, { useMemo, useState } from 'react';
 import { getTodayStr } from '../../utils/date';
@@ -51,7 +51,7 @@ export default function OpeningForm({ materials, lots, entries, startDate, myId,
       <div>
         <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>기초 재고</h3>
         <p style={hintStyle}>
-          수불부 시작일에 실제로 센 재고를 로트(유통기한)별로 입력합니다. 시작일 이전은 수불부 범위 밖입니다.
+          수불부 시작일에 실제로 센 재고를 로트(소비기한)별로 입력합니다. 시작일 이전은 수불부 범위 밖입니다.
           {startDate
             ? ` 시작일은 ${startDate}로 정해져 있습니다.`
             : ' 처음 저장하는 기초 재고의 일자가 수불부 시작일이 됩니다.'}
@@ -84,7 +84,7 @@ export default function OpeningForm({ materials, lots, entries, startDate, myId,
           <thead>
             <tr>
               <th style={thStyle}>로트번호</th>
-              <th style={thStyle}>유통기한 *</th>
+              <th style={thStyle}>소비기한 *</th>
               <th style={thStyle}>제조일자</th>
               <th style={thStyle}>수량 *</th>
               <th style={thStyle} aria-label="줄 삭제"></th>
@@ -96,7 +96,7 @@ export default function OpeningForm({ materials, lots, entries, startDate, myId,
               return (
                 <tr key={i}>
                   <td style={tdStyle}><input type="text" className="form-control" value={r.lotNo} placeholder="비우면 내부 번호" onChange={(e) => setRow(i, { lotNo: e.target.value })} aria-label={`${i + 1}번 줄 로트번호`} /></td>
-                  <td style={tdStyle}><input type="date" className="form-control" value={r.expiryDate} onChange={(e) => setRow(i, { expiryDate: e.target.value })} aria-label={`${i + 1}번 줄 유통기한`} /></td>
+                  <td style={tdStyle}><input type="date" className="form-control" value={r.expiryDate} onChange={(e) => setRow(i, { expiryDate: e.target.value })} aria-label={`${i + 1}번 줄 소비기한`} /></td>
                   <td style={tdStyle}><input type="date" className="form-control" value={r.manufacturedDate} max={effectiveDate} onChange={(e) => setRow(i, { manufacturedDate: e.target.value })} aria-label={`${i + 1}번 줄 제조일자`} /></td>
                   <td style={tdStyle}>
                     <input type="number" inputMode="decimal" min="0" step="any" className="form-control" value={r.qty} onChange={(e) => setRow(i, { qty: e.target.value })} aria-label={`${i + 1}번 줄 수량`} style={{ minWidth: '90px' }} />
@@ -123,7 +123,7 @@ export default function OpeningForm({ materials, lots, entries, startDate, myId,
           title={`${material.name} 기초 재고를 저장할까요?`}
           lines={[
             `시작일 ${effectiveDate}${startDate ? '' : ' (이 저장으로 수불부 시작일이 정해집니다)'}`,
-            ...review.map(({ lot }) => `로트 ${lot.lotNo}${lot.lotNoInternal ? ' (내부 번호)' : ''} · 유통기한 ${lot.expiryDate} · ${formatQty(lot.receivedQty, material.unit)}`)
+            ...review.map(({ lot }) => `로트 ${lot.lotNo}${lot.lotNoInternal ? ' (내부 번호)' : ''} · 소비기한 ${lot.expiryDate} · ${formatQty(lot.receivedQty, material.unit)}`)
           ]}
           onConfirm={handleConfirm}
           onCancel={() => setReview(null)}

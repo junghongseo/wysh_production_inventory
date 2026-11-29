@@ -110,7 +110,7 @@ export default function MaterialSettings({ catalog, priceTable, lots, onSave }) 
         <ul style={{ ...hintStyle, margin: '6px 0 0', paddingLeft: '18px', lineHeight: 1.6 }}>
           <li><strong>관리 제외</strong>: 택배비나 다른 브랜드와 함께 쓰는 소모품처럼 수불부로 관리하지 않는 항목. 수불부 목록·입고·실사·알림에서 빠지고, 단가표·원가 계산에는 남습니다.</li>
           <li><strong>사용 중지</strong>: 더 쓰지 않는 원료. 수불 기록이 있는 원료는 단가표에서 지울 수 없으니 이것으로 숨깁니다.</li>
-          <li><strong>안전 재고량</strong>(기본 단위)보다 잔량이 적으면, 유통기한이 <strong>임박 알림 일수</strong> 안으로 들어온 로트가 있으면 수불부 탭에 알림이 뜹니다.</li>
+          <li><strong>안전 재고량</strong>(기본 단위)보다 잔량이 적으면, 소비기한이 <strong>임박 알림 일수</strong> 안으로 들어온 로트가 있으면 수불부 탭에 알림이 뜹니다.</li>
           <li><strong>원료코드</strong>: 공급사 로트번호가 없을 때 붙이는 내부 로트번호의 앞부분(영문·숫자). 비우면 단가표 id 끝 6자리를 씁니다. 이미 붙은 번호는 바뀌지 않습니다.</li>
         </ul>
       </div>
