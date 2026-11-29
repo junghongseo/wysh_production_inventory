@@ -150,7 +150,11 @@ export default function ReceiptForm({ materials, lots, startDate, profiles, myId
               ariaLabel={`${item.label} 검사`}
               options={PASS_OPTIONS}
               value={form.inspection[item.key]}
-              onChange={(v) => set({ inspection: { ...form.inspection, [item.key]: v } })}
+              onChange={(v) => {
+                setForm(f => ({ ...f, inspection: { ...f.inspection, [item.key]: v } }));
+                setReview(null);
+                setSavedNote('');
+              }}
             />
           </div>
         ))}
