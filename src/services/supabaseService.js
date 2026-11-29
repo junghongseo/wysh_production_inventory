@@ -671,3 +671,55 @@ export const deleteMaterialCostFromSupabase = async (id) => {
   }
 };
 
+
+// ---------------------------------------------------------------------------
+// 원료 수불부: 전체 동기화에 넣지 않고 수불부 탭에서만 조회한다. 저장은 저장 대기열(outbox)을 거친다.
+// 로트·단가·기록은 추가만 허용(RLS). 클라이언트 id 로 넣고 같은 id 가 이미 있으면 그대로 둔다(재전송 안전).
+// ---------------------------------------------------------------------------
+
+const PAGE_SIZE = 1000;
+
+// PostgREST 한 번에 최대 1000줄 → 끝까지 나눠 읽는다
+const fetchAllPages = async (buildQuery) => {
+  const rows = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await buildQuery().range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE_SIZE) return rows;
+  }
+};
+
+/** 단가를 뺀 원료 목록 (수불부 권한 또는 원가 권한) */
+export const fetchMaterialCatalog = async () => {
+  if (!supabase) throw new Error('Supabase client not initialized');
+  const { data, error } = await supabase.rpc('material_catalog');
+  if (error) throw error;
+  return data || [];
+};
+
+export const fetchMaterialLots = () =>
+  fetchAllPages(() => supabase.from('material_lots').select('*').order('received_date').order('id'));
+
+export const fetchMaterialLedgerEntries = () =>
+  fetchAllPages(() => supabase.from('material_ledger').select('*').order('entry_date').order('id'));
+
+/** 입고 단가 (원가 권한자만. 그 밖에는 RLS 가 빈 결과를 준다) */
+export const fetchMaterialLotPrices = () =>
+  fetchAllPages(() => supabase.from('material_lot_prices').select('*').order('created_at').order('id'));
+
+const insertOnce = async (table, row, label) => {
+  if (!supabase) return { ok: false, retryable: true };
+  try {
+    const { error } = await supabase.from(table).upsert(row, { onConflict: 'id', ignoreDuplicates: true });
+    // 같은 id 가 이미 있음 = 앞서 보낸 것이 들어감
+    if (error && error.code === '23505' && /_pkey/.test(error.message || '')) return OK;
+    return settle(label, error);
+  } catch (e) {
+    return settle(label, e);
+  }
+};
+
+export const insertMaterialLot = (row) => insertOnce('material_lots', row, 'Supabase Push Error (material_lots):');
+export const insertMaterialLedgerEntry = (row) => insertOnce('material_ledger', row, 'Supabase Push Error (material_ledger):');
+export const insertMaterialLotPrice = (row) => insertOnce('material_lot_prices', row, 'Supabase Push Error (material_lot_prices):');

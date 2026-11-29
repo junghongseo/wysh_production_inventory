@@ -24,6 +24,7 @@ const InventoryView = lazy(() => import('./components/InventoryView'));
 const RecipesView = lazy(() => import('./components/RecipesView'));
 const ReportsView = lazy(() => import('./components/ReportsView'));
 const OrderView = lazy(() => import('./components/OrderView'));
+const LedgerView = lazy(() => import('./components/LedgerView'));
 const TeamManagementView = lazy(() => import('./components/team/TeamManagementView'));
 
 const ViewFallback = () => (
@@ -43,6 +44,8 @@ const App = () => {
 
   // Tab state (권한이 있는 첫 번째 탭에서 시작)
   const [activeTab, setActiveTab] = useState(() => defaultTab || 'calendar-view');
+  // 수불부 ↔ 단가표 바로 이동: 레시피 탭을 열 때 처음 보여 줄 하위 탭
+  const [recipesSubTab, setRecipesSubTab] = useState('recipe');
 
   // WYSH B&W Theme state (default: 'wysh-bw')
   const [theme, setTheme] = useState(() => localStorage.getItem('wysh-theme') || 'wysh-bw');
@@ -408,6 +411,7 @@ const App = () => {
         {/* Main Navigation */}
         <Navbar activeTab={activeTab} setActiveTab={(tab) => {
           setActiveTab(tab);
+          setRecipesSubTab('recipe');
           if (tab === 'recipes-view' && !selectedProduct) {
             setSelectedProduct(null);
           }
@@ -454,6 +458,8 @@ const App = () => {
         <section className={`tab-content ${activeTab === 'recipes-view' ? 'active' : ''}`} id="recipes-view">
           {activeTab === 'recipes-view' && (
             <RecipesView
+              initialSubTab={recipesSubTab}
+              onOpenLedger={canViewTab(profile, 'ledger-view') ? () => setActiveTab('ledger-view') : null}
               selectedProduct={selectedProduct}
               setSelectedProduct={setSelectedProduct}
               onOpenProductModal={() => setProductModal({ isOpen: true })}
@@ -466,6 +472,14 @@ const App = () => {
         <section className={`tab-content ${activeTab === 'order-view' ? 'active' : ''}`} id="order-view">
           {activeTab === 'order-view' && (
             <OrderView />
+          )}
+        </section>
+
+        <section className={`tab-content ${activeTab === 'ledger-view' ? 'active' : ''}`} id="ledger-view">
+          {activeTab === 'ledger-view' && (
+            <LedgerView
+              onOpenPriceTable={canViewTab(profile, 'recipes-view') ? () => { setRecipesSubTab('material_costs'); setActiveTab('recipes-view'); } : null}
+            />
           )}
         </section>
 

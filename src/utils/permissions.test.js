@@ -51,6 +51,9 @@ assert(canViewTab(user(['menu.orders']), 'order-view') === true, '주문 탭');
 assert(canViewTab(user(['menu.orders']), 'team-view') === false, '팀원 관리 탭은 관리자만');
 assert(canViewTab(user([]), 'unknown-view') === false, '알 수 없는 탭');
 assert(firstAllowedTab(user(['menu.reports', 'menu.orders'])) === 'reports-view', '첫 번째 허용 탭');
+assert(canViewTab(user(['menu.ledger']), 'ledger-view') === true, '원료 수불부 탭');
+assert(canViewTab(user(['menu.recipes', 'recipes.cost']), 'ledger-view') === false, '원가 권한만으로는 수불부 탭을 볼 수 없음');
+assert(firstAllowedTab(user(['menu.ledger'])) === 'ledger-view', '수불부 권한만: 수불부 탭');
 assert(firstAllowedTab(user(['ai.manager'])) === null, '볼 수 있는 탭 없음 → null');
 assert(firstAllowedTab(user([], { is_admin: true })) === 'calendar-view', '관리자는 캘린더부터');
 
