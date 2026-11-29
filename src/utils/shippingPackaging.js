@@ -7,6 +7,8 @@ import { unitFamily } from './materialLedger.js';
 // 주문 구성 되살리기
 // ---------------------------------------------------------------------------
 
+const isBlank = (v) => v === '' || v === null || v === undefined;
+
 const ORDER_ITEM_RE = /\s*(.+?)\s*\[(\d+)개\]\s*(?:,|$)/gy;
 
 /**
@@ -87,6 +89,44 @@ export const mappingToRow = (m) => ({
   updated_at: m.updatedAt || new Date().toISOString()
 });
 
+/** 서버 연결표 위에 저장 대기 중인 연결을 덮어 보인다 (같은 상품명은 대기 값이 이김). 대기 항목에는 pending: true */
+export const applyPendingMappings = (mappings = [], pending = []) => {
+  const out = mappings.slice();
+  pending.forEach(p => {
+    const key = orderNameKey(p.orderName);
+    const idx = out.findIndex(m => orderNameKey(m.orderName) === key);
+    const next = { ...p, orderName: key, pending: true };
+    if (idx === -1) out.push(next);
+    else out[idx] = next;
+  });
+  return out;
+};
+
+/**
+ * 연결 입력 검사. forms: [{ orderName, productId, yogurtsPerUnit }]
+ * 요거트 몇 개로 칠지는 0 이상 숫자 (0 = 박스 개수에 세지 않는 상품, 예: 스푼)
+ */
+export const validateMappings = (forms = []) => {
+  const errors = [];
+  forms.forEach(f => {
+    const n = Number(f.yogurtsPerUnit);
+    if (isBlank(f.yogurtsPerUnit) || !Number.isFinite(n) || n < 0 || n > 999) {
+      errors.push(`${f.orderName}: 요거트 몇 개로 칠지 0~999 사이 숫자로 입력하세요.`);
+    }
+  });
+  return errors;
+};
+
+/** 입력 → 저장할 연결 */
+export const buildMappings = (forms = [], { userId = null, now = new Date().toISOString() } = {}) =>
+  forms.map(f => ({
+    orderName: orderNameKey(f.orderName),
+    productId: f.productId || null,
+    yogurtsPerUnit: Number(f.yogurtsPerUnit),
+    updatedBy: userId,
+    updatedAt: now
+  }));
+
 // ---------------------------------------------------------------------------
 // 박스 규칙표 (shipping_pack_rules): 박스 1종 = 1행
 // ---------------------------------------------------------------------------
@@ -159,8 +199,6 @@ export const boxPreview = (boxes = [], upTo = 10) => {
   }
   return rows;
 };
-
-const isBlank = (v) => v === '' || v === null || v === undefined;
 
 /**
  * 박스 규칙 입력 검사.

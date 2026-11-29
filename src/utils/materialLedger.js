@@ -1133,14 +1133,29 @@ export const usageBaseDate = (source, plan) =>
 
 const USAGE_REPORT_SOURCES = ['fermentation', 'bottling'];
 
+// --- 3단계: 출고표 포장재 (설계 문서 5장, 8장 3단계 PR I) ---
+// 출고표에는 생산계획이 없으므로 확정 기록·사용 기록의 계획 id 를 `shipping:날짜` 로 둔다. 출처 id 는 출고표 날짜.
+export const SHIPPING_PLAN_PREFIX = 'shipping:';
+export const shippingPlanId = (date) => `${SHIPPING_PLAN_PREFIX}${date}`;
+export const isShippingPlanId = (id) => String(id || '').startsWith(SHIPPING_PLAN_PREFIX);
+
+/** 출고표 → 확정 화면·미확정 목록이 쓰는 계획 모양 { id, name, startDate(=출고표 날짜), planType: 'shipping' } */
+export const shippingUsagePlan = (chart) => (chart?.date ? {
+  id: shippingPlanId(chart.date),
+  name: chart.title || `${chart.date} 출고표`,
+  startDate: chart.date,
+  planType: 'shipping'
+} : null);
+
 /**
  * 사용량을 확정하지 않은(또는 로트가 없어 일부 미확정인) 계획·출처 목록.
  * - 발효·병입: 그 종류 리포트가 있는 요거트 계획 (리포트가 여러 개여도 계획·출처마다 1건, reportId 는 가장 나중 리포트)
  * - 반제품: 생산 시작일이 오늘이거나 지난 반제품 계획
+ * - 출고표(shippingCharts 를 넘길 때): 오늘까지의 출고표 날짜 (계획 id `shipping:날짜`, chartDate)
  * 수불부 시작일이 없거나, 기준일(usageBaseDate)이 시작일보다 빠른 계획은 뺀다.
  * @returns {{ key, planId, source, reportId, plan, date, state: 'none'|'partial', pendingMaterialIds: string[] }[]} 기준일 최근 순
  */
-export const pendingUsages = ({ plans = [], reports = [], confirmations = [], startDate = null, today = '' } = {}) => {
+export const pendingUsages = ({ plans = [], reports = [], confirmations = [], startDate = null, today = '', shippingCharts = [] } = {}) => {
   if (!startDate) return [];
   const planById = new Map(plans.map(p => [p.id, p]));
   const targets = new Map();
@@ -1162,12 +1177,17 @@ export const pendingUsages = ({ plans = [], reports = [], confirmations = [], st
   plans.forEach(p => {
     if (p.planType === 'sub_ingredient' && p.startDate && (!today || p.startDate <= today)) add(p, 'semi');
   });
+  // 출고표: 수불부 시작일 이후·오늘까지의 날짜 (주문 + 수불부 권한자만 넘긴다)
+  shippingCharts.forEach(c => {
+    if (c?.date && (!today || c.date <= today)) add(shippingUsagePlan(c), 'shipping');
+  });
   const out = [];
   targets.forEach(t => {
     const st = usageStatus(t.plan.id, t.source, confirmations);
     if (st.state === 'done') return;
     out.push({
       key: t.key, planId: t.plan.id, source: t.source, reportId: t.report?.id || null, plan: t.plan, date: t.date,
+      ...(t.source === 'shipping' ? { chartDate: t.plan.startDate } : {}),
       state: st.state, pendingMaterialIds: st.pendingMaterialIds
     });
   });
@@ -1176,7 +1196,7 @@ export const pendingUsages = ({ plans = [], reports = [], confirmations = [], st
 
 /** pendingUsages 결과를 출처별 수와, 계획·출처 키(`planId:source`) → 상태로 */
 export const summarizePendingUsages = (pending = []) => {
-  const bySource = { fermentation: 0, bottling: 0, semi: 0 };
+  const bySource = { fermentation: 0, bottling: 0, semi: 0, shipping: 0 };
   const stateByKey = new Map();
   pending.forEach(p => {
     bySource[p.source] = (bySource[p.source] || 0) + 1;

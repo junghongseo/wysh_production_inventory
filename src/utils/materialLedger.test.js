@@ -12,7 +12,8 @@ import {
   monthlyLedger, monthlyLedgerSheetRows, monthlyRowNote, MONTHLY_LEDGER_HEADER,
   suggestFermentationUsage, suggestBottlingUsage, suggestSemiUsage, suggestUsageFor, bottledCounts, usableLots, allocateLots, overdrawnLots, validateUsage, buildUsage, usageStatus, plansWithUsage,
   rowToConfirmation, confirmationToRow, USAGE_LINE_STATUS,
-  usageBaseDate, pendingUsages, summarizePendingUsages, usageRecheckNeeded
+  usageBaseDate, pendingUsages, summarizePendingUsages, usageRecheckNeeded,
+  shippingPlanId, isShippingPlanId, shippingUsagePlan
 } from './materialLedger.js';
 import { FEATURE_PERMISSIONS, MENU_PERMISSIONS, can } from './permissions.js';
 
@@ -550,6 +551,21 @@ console.log('\n[pendingUsages · usageRecheckNeeded]');
   assert(pendingUsages({ ...base, today: '2026-12-01' }).every(p => p.key !== 's1:semi'), '시작일 전 반제품은 아직 아님');
   const sum = summarizePendingUsages(pend2);
   assert(sum.count === 3 && sum.bySource.bottling === 2 && sum.bySource.fermentation === 1 && sum.bySource.semi === 0 && sum.stateByKey.get('y1:bottling') === 'partial', '출처별 수와 상태');
+
+  // 출고표 (3단계 PR I)
+  assert(shippingPlanId('2026-12-01') === 'shipping:2026-12-01' && isShippingPlanId('shipping:2026-12-01') && !isShippingPlanId('y1'), '출고표 계획 id');
+  assert(JSON.stringify(shippingUsagePlan({ date: '2026-12-01', title: '12/1 출고표' })) === JSON.stringify({ id: 'shipping:2026-12-01', name: '12/1 출고표', startDate: '2026-12-01', planType: 'shipping' }), '출고표 → 계획 모양');
+  assert(shippingUsagePlan({ date: '2026-12-01' }).name === '2026-12-01 출고표' && shippingUsagePlan({}) === null, '제목 없으면 날짜, 날짜 없으면 null');
+  const charts = [{ date: '2026-12-04' }, { date: '2026-11-20' }, { date: '2026-12-09' }, { date: '2026-12-02' }];
+  assert(pendingUsages({ ...base, confirmations: conf }).every(p => p.source !== 'shipping'), '출고표를 넘기지 않으면 출고표 미확정 없음');
+  const pend3 = pendingUsages({ ...base, confirmations: [...conf, { id: 'c4', planId: 'shipping:2026-12-02', source: 'shipping', lines: [] }], shippingCharts: charts });
+  const ship = pend3.filter(p => p.source === 'shipping');
+  assert(ship.map(p => p.key).join() === 'shipping:2026-12-04:shipping', '출고표: 시작일 이전·미래·확정된 날짜 제외');
+  assert(ship[0].chartDate === '2026-12-04' && ship[0].date === '2026-12-04' && ship[0].reportId === null, '출고표 미확정의 날짜');
+  assert(pend3[0].key === 'shipping:2026-12-04:shipping', '다른 출처와 함께 기준일 최근 순');
+  assert(summarizePendingUsages(pend3).bySource.shipping === 1, '출처별 수에 출고표');
+  const partialShip = pendingUsages({ ...base, shippingCharts: [{ date: '2026-12-04' }], confirmations: [{ id: 'c5', planId: 'shipping:2026-12-04', source: 'shipping', lines: [{ materialId: 'box', status: 'no_lot', quantity: 0 }] }] });
+  assert(partialShip.find(p => p.source === 'shipping')?.state === 'partial', '로트 없는 포장재가 남으면 일부 미확정');
 
   const bRep = { id: 'r2', type: 'bottling', planId: 'y1', details: { count: 100, productId: 'P1', remainsG: 30 } };
   const ctx = { plans: pPlans, confirmations: conf };

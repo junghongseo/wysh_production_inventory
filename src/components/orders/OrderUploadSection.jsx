@@ -112,7 +112,7 @@ const OrderUploadSection = ({ todayStr, shippingCharts, saveShippingChart, onRef
   const totalCount = results ? results.reduce((acc, curr) => acc + curr.count, 0) : 0;
 
   // Official Chart Reflection Handler
-  const handleReflectAsOfficialChart = useCallback(() => {
+  const handleReflectAsOfficialChart = useCallback(async () => {
     if (!results || results.length === 0 || !qtyBreakdown) {
       alert('반영할 출고표 데이터가 없습니다.');
       return;
@@ -136,7 +136,9 @@ const OrderUploadSection = ({ todayStr, shippingCharts, saveShippingChart, onRef
       remarks
     };
 
-    saveShippingChart(chartData);
+    // 새 주문 상품명 연결을 묻는 동안 기다린다 (취소하면 저장하지 않음)
+    const saved = await saveShippingChart(chartData);
+    if (saved === false) return;
     setSuccessMsg(`✅ ${targetDateFormatted} 출고표가 성공적으로 공식 반영 및 클라우드 동기화 되었습니다!`);
     onReflected(targetDateFormatted);
   }, [results, qtyBreakdown, targetDate, todayStr, shippingCharts, tableTitle, totalCount, productTotals, remarks, saveShippingChart, onReflected]);

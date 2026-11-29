@@ -1,66 +1,21 @@
 // 출고 포장 규칙 (설계 문서 5장, 8장 3단계 PR H): 박스 종류와 박스마다 요거트 최대 개수, 함께 쓰는 부자재.
 // 수불부 권한자가 고친다. 주문 1건에는 들어가는 가장 작은 박스를 쓰고, 가장 큰 박스보다 많으면 큰 박스 + 나머지 박스.
 // 규칙은 전체 동기화에 넣지 않고 이 화면을 열 때 읽는다. 저장은 저장 대기열(shippingPackRule)을 거친다.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { fetchShippingPackRules } from '../../services/supabaseService';
-import { enqueueSave, getOutbox, subscribeOutbox } from '../../services/outbox';
+import React, { useMemo, useState } from 'react';
 import {
-  rowToBoxRule, applyPendingBoxRules, usableBoxes, boxPreview, packableMaterials, validateBoxRule, buildBoxRule, boxRuleToForm
+  usableBoxes, boxPreview, packableMaterials, validateBoxRule, buildBoxRule, boxRuleToForm
 } from '../../utils/shippingPackaging';
 import { newLedgerId } from './useLedgerData';
+import useShippingPackData from './useShippingPackData';
 import { Field, ErrorList, Badge, cardStyle, hintStyle, tableWrapStyle, tableStyle, thStyle, tdStyle, numStyle } from './ledgerUi';
 
-const OUTBOX_KIND = 'shippingPackRule';
 const PREVIEW_UP_TO = 12;
-const pendingRules = () => getOutbox().filter(e => e.kind === OUTBOX_KIND && e.op === 'upsert' && e.payload).map(e => e.payload);
 
 const PROBLEM_TEXT = {
   unlinked: '단가표에 없는 박스',
   excluded: '수불부 관리 제외 항목',
   otherUnit: '개 단위가 아닌 항목'
 };
-
-function useShippingPackRules() {
-  const [server, setServer] = useState([]);
-  const [missing, setMissing] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [pending, setPending] = useState(pendingRules);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const { rows, missing: isMissing } = await fetchShippingPackRules();
-      setServer(rows.map(rowToBoxRule));
-      setMissing(isMissing);
-      setError(null);
-    } catch (e) {
-      console.error('Shipping pack rules fetch failed:', e);
-      setError(e?.message || '출고 포장 규칙을 불러오지 못했습니다.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  // 대기열이 줄면(전송 완료·포기) 다시 읽는다
-  useEffect(() => {
-    let prev = pendingRules().length;
-    let timer = null;
-    const unsubscribe = subscribeOutbox(() => {
-      const next = pendingRules();
-      setPending(next);
-      if (next.length < prev) { clearTimeout(timer); timer = setTimeout(load, 400); }
-      prev = next.length;
-    });
-    return () => { unsubscribe(); clearTimeout(timer); };
-  }, [load]);
-
-  const rules = useMemo(() => applyPendingBoxRules(server, pending), [server, pending]);
-  const save = useCallback((rule) => enqueueSave(OUTBOX_KIND, 'upsert', rule.id, rule), []);
-  return { rules, missing, loading, error, reload: load, save };
-}
 
 const emptyExtra = () => ({ materialId: '', qty: '1' });
 
@@ -134,7 +89,8 @@ function RuleForm({ initial, rules, catalog, materials, myId, onSave, onCancel }
 }
 
 export default function ShippingPackRules({ catalog, myId }) {
-  const { rules, missing, loading, error, reload, save } = useShippingPackRules();
+  const { rules, missing: missingTables, loading, error, reload, saveRule: save } = useShippingPackData();
+  const missing = missingTables.rules;
   const [editing, setEditing] = useState(null); // null | 'new' | rule
   const [savedNote, setSavedNote] = useState('');
 
