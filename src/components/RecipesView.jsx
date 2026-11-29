@@ -6,8 +6,10 @@ import ProductListPanel from './recipes/ProductListPanel';
 import RecipeCostSummary from './recipes/RecipeCostSummary';
 import IngredientCostLine from './recipes/IngredientCostLine';
 import PackagingEditor from './recipes/PackagingEditor';
+import RecipeLinkModal from './recipes/RecipeLinkModal';
 import useIsMobile from '../hooks/useIsMobile';
 import { computeProductUnitCost, FREE_MATERIAL_ID } from '../utils/costCalculator';
+import { findUnlinkedIngredients, linkIngredients, missingLinkNames, isBaseRow } from '../utils/recipeLinks';
 
 const RecipesView = ({ 
   selectedProduct, 
@@ -29,6 +31,14 @@ const RecipesView = ({
   const isMobile = useIsMobile();
 
   const [activeSubTab, setActiveSubTab] = useState('recipe'); // 'recipe' | 'material_costs'
+  const [showLinkModal, setShowLinkModal] = useState(false);
+
+  // 이름으로만 연결된 레시피 원재료 (단가표를 볼 수 있을 때만 판단 가능)
+  const canCheckLinks = canSeeCost && materialCosts.length > 0;
+  const unlinkedGroups = useMemo(
+    () => (canCheckLinks ? findUnlinkedIngredients(products, materialCosts) : []),
+    [canCheckLinks, products, materialCosts]
+  );
 
   // Local form states for the Recipe Editor
   const [productName, setProductName] = useState('');
@@ -342,16 +352,20 @@ const RecipesView = ({
           if (source?.type === 'material') autoMaterialId = source.material.id;
           if (source?.type === 'free') autoMaterialId = FREE_MATERIAL_ID;
         }
-        const materialId = ing.subProductId ? null : (ing.materialId || autoMaterialId);
+        // 같은 이름 반제품으로 찾은 줄도 id 로 고정 (맛 요거트의 베이스 줄은 baseProductId 로 연결되므로 제외)
+        const draftOwner = { isFlavor: !productIsSubIngredient && productIsFlavor, isSubIngredient: productIsSubIngredient, baseProductId: (!productIsSubIngredient && productIsFlavor) ? productBaseProductId : null };
+        const subProductId = ing.subProductId
+          || (!ing.materialId && source?.type === 'product' && source.product.id !== selectedProduct.id && !isBaseRow(draftOwner, idx) ? source.product.id : null);
+        const materialId = subProductId ? null : (ing.materialId || autoMaterialId);
         // 단가표 원재료에 연결된 줄은 이름을 단가표 이름으로 통일 (0원 처리·반제품·베이스 줄은 그대로)
         const prevName = ing.name.trim();
-        const linkedMaterial = !ing.subProductId && source?.type === 'material' ? source.material : null;
+        const linkedMaterial = !subProductId && source?.type === 'material' ? source.material : null;
         const name = linkedMaterial ? linkedMaterial.name : prevName;
         const originalName = ing.originalName || (linkedMaterial && prevName && prevName !== linkedMaterial.name ? prevName : undefined);
         return {
           name,
           ratio: ing.ratio,
-          ...(ing.subProductId ? { subProductId: ing.subProductId } : {}),
+          ...(subProductId ? { subProductId } : {}),
           ...(materialId ? { materialId } : {}),
           ...(materialId && originalName ? { originalName } : {})
         };
@@ -371,6 +385,17 @@ const RecipesView = ({
       defaultHeaterTemp: parseFloat(defaultHeaterTemp) || 44,
       recipeMemo: recipeMemo.trim()
     };
+
+    // 원료 수불부는 단가표 id 로 원재료를 추적하므로 연결이 빠진 줄이 있으면 저장하지 않는다.
+    if (canCheckLinks) {
+      const missing = missingLinkNames(updated, materialCosts, products);
+      if (missing.length > 0) {
+        alert(`단가표에 연결되지 않은 원재료가 있습니다: ${missing.join(', ')}
+
+각 원재료 줄 아래에서 단가표 원재료, 반제품, 0원 처리 중 하나를 선택한 뒤 저장하세요.`);
+        return;
+      }
+    }
 
     updateProduct(updated);
     setSelectedProduct(updated);
@@ -435,6 +460,38 @@ const RecipesView = ({
             <span>원/부자재 단가 관리</span>
           </button>
         </div>
+      )}
+
+      {activeSubTab === 'recipe' && unlinkedGroups.length > 0 && (
+        <div role="status" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', padding: '10px 14px', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#b45309', fontSize: '0.85rem' }}>
+          <span style={{ fontWeight: 700 }}>
+            ⚠ 단가표에 연결되지 않은 레시피 원재료 {unlinkedGroups.length}개 (제품 {new Set(unlinkedGroups.flatMap(g => g.rows.map(r => r.productId))).size}개)
+          </span>
+          <span style={{ color: 'var(--text-secondary)' }}>원료 수불부를 쓰기 전에 연결해 주세요.</span>
+          <button type="button" className="btn-primary" onClick={() => setShowLinkModal(true)} style={{ marginLeft: 'auto', padding: '6px 12px', fontSize: '0.82rem' }}>
+            한꺼번에 연결
+          </button>
+        </div>
+      )}
+
+      {showLinkModal && (
+        <RecipeLinkModal
+          groups={unlinkedGroups}
+          products={products}
+          materials={materialCosts}
+          onClose={() => setShowLinkModal(false)}
+          onSave={(updatedProducts, links) => {
+            updatedProducts.forEach(p => updateProduct(p));
+            const current = selectedProduct && updatedProducts.find(p => p.id === selectedProduct.id);
+            if (current) {
+              // 편집 중인 내용은 살리고 연결만 반영
+              setIngredients(prev => linkIngredients(current, prev, links, materialCosts, products));
+              setSelectedProduct(current);
+            }
+            setShowLinkModal(false);
+            alert(`원재료 연결을 저장했습니다. (제품 ${updatedProducts.length}개)`);
+          }}
+        />
       )}
 
       {/* Main Sub-Tab Views */}
