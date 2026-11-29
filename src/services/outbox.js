@@ -6,6 +6,7 @@ import * as remote from './supabaseService';
 import { recordPushFailure } from './pushTracker';
 import { enqueue, removeIfUnchanged, markAttempt } from '../utils/outboxQueue';
 import { lotToRow, entryToRow, lotPriceToRow, confirmationToRow } from '../utils/materialLedger';
+import { boxRuleToRow } from '../utils/shippingPackaging';
 
 const STORAGE_KEY = 'wysh_outbox';
 // 온라인인데도 계속 실패하는 항목은 이 횟수 뒤 버린다 (한 항목 때문에 뒤의 저장이 모두 막히지 않도록).
@@ -23,7 +24,9 @@ const PUSHERS = {
   ledgerLot: { upsert: (lot) => remote.insertMaterialLot(lotToRow(lot)) },
   ledgerEntry: { upsert: (entry) => remote.insertMaterialLedgerEntry(entryToRow(entry)) },
   ledgerLotPrice: { upsert: (price) => remote.insertMaterialLotPrice(lotPriceToRow(price)) },
-  ledgerUsageConfirmation: { upsert: (c) => remote.insertMaterialUsageConfirmation(confirmationToRow(c)) }
+  ledgerUsageConfirmation: { upsert: (c) => remote.insertMaterialUsageConfirmation(confirmationToRow(c)) },
+  // 3단계 박스 규칙표: 설정 표라 같은 id 는 덮어쓴다. utils/shippingPackaging.js
+  shippingPackRule: { upsert: (rule) => remote.pushShippingPackRule(boxRuleToRow(rule)) }
 };
 
 const load = () => {

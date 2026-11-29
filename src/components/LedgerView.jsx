@@ -1,5 +1,6 @@
 // 원료 수불부 탭 (docs/material-ledger-design.md). 1단계: 재고 현황·알림, 입고, 기초 재고, 실사 조정, 기록 조회·정정,
 // 월간 수불부(인쇄·엑셀), 원료 설정. 2단계: 사용량 미확정 목록(바로 확정), 실사 필요(잔량 음수 로트).
+// 3단계: 출고 포장 규칙(박스 종류·최대 개수).
 // 원료 목록은 rpc('material_catalog')(단가 없음). 입고 단가와 원료 설정은 원가 권한자만 본다.
 import React, { useCallback, useMemo, useState } from 'react';
 import { useAuth } from '../AuthContext';
@@ -16,6 +17,7 @@ import StocktakeForm from './ledger/StocktakeForm';
 import EntryList from './ledger/EntryList';
 import MonthlyLedger from './ledger/MonthlyLedger';
 import MaterialSettings from './ledger/MaterialSettings';
+import ShippingPackRules from './ledger/ShippingPackRules';
 import LedgerAlerts from './ledger/LedgerAlerts';
 import { Badge, hintStyle } from './ledger/ledgerUi';
 
@@ -69,6 +71,7 @@ export default function LedgerView({ onOpenPriceTable, focus = null }) {
     ...(canAdjust ? [{ key: 'opening', label: '기초 재고' }, { key: 'stocktake', label: '실사 조정', badge: reminder.due ? '!' : 0 }] : []),
     { key: 'entries', label: canAdjust ? '기록 조회·정정' : '기록 조회' },
     { key: 'monthly', label: '월간 수불부' },
+    { key: 'packing', label: '출고 포장 규칙' },
     ...(canSeePrices ? [{ key: 'settings', label: '원료 설정' }] : [])
   ];
 
@@ -182,6 +185,7 @@ export default function LedgerView({ onOpenPriceTable, focus = null }) {
       {subTab === 'monthly' && (
         <MonthlyLedger materials={allLedgerMaterials} lots={lots} entries={entries} profilesById={profilesById} />
       )}
+      {subTab === 'packing' && <ShippingPackRules catalog={catalog} myId={myId} />}
       {subTab === 'settings' && canSeePrices && (
         <MaterialSettings catalog={catalog} priceTable={materialCosts} lots={lots} onSave={handleSaveSettings} />
       )}
