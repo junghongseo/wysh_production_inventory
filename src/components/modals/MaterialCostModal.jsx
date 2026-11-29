@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { canChangeUnit } from '../../utils/materialLedger';
 
-const MaterialCostModal = ({ isOpen, onClose, onSave, editingMaterial }) => {
+const MaterialCostModal = ({ isOpen, onClose, onSave, editingMaterial, hasLedgerRecords = false }) => {
   const overlayPressRef = useRef(false); // 마우스를 배경(창 바깥)에서 눌렀는지
   const [category, setCategory] = useState('raw'); // 'raw' (원재료) | 'packaging' (부자재)
   const [name, setName] = useState('');
@@ -134,6 +135,10 @@ const MaterialCostModal = ({ isOpen, onClose, onSave, editingMaterial }) => {
     const qty = parseRawNumber(packageQtyStr);
     if (qty <= 0) {
       alert('올바른 단위 포장량을 입력해 주세요.');
+      return;
+    }
+    if (editingMaterial && !canChangeUnit(editingMaterial.unit, unit, hasLedgerRecords)) {
+      alert(`원료 수불부 기록이 있는 원료라 단위 계열(g·ml·개)을 바꿀 수 없습니다. (${editingMaterial.unit} → ${unit})\n같은 계열(g ↔ kg, ml ↔ L)로만 바꿀 수 있습니다. 다른 단위로 관리하려면 새 항목을 만들고, 이 항목은 원료 수불부 > 원료 설정에서 "사용 중지"로 숨기세요.`);
       return;
     }
     const price = parseRawNumber(priceStr);
@@ -348,6 +353,11 @@ const MaterialCostModal = ({ isOpen, onClose, onSave, editingMaterial }) => {
                     </>
                   )}
                 </select>
+                {hasLedgerRecords && (
+                  <div style={{ fontSize: '0.76rem', color: '#b45309', marginTop: '4px' }}>
+                    수불부 기록이 있어 단위 계열(g·ml·개)은 바꿀 수 없습니다.
+                  </div>
+                )}
               </div>
             </div>
 

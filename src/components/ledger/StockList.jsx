@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { materialSummaries, summarizeLots, formatQty, priceDiffers } from '../../utils/materialLedger';
 import { Badge, chipStyle, cardStyle, tableWrapStyle, tableStyle, thStyle, tdStyle, numStyle, hintStyle, formatWon } from './ledgerUi';
 import { newLedgerId } from './useLedgerData';
+import { expiryBadge } from './LedgerAlerts';
 
 const CATEGORY_OPTIONS = [
   { value: 'all', label: '전체' },
@@ -59,17 +60,22 @@ const LotPriceCell = ({ lot, priceRow, myId, onSave, onUpdatePriceTable }) => {
   );
 };
 
-export default function StockList({ catalog, materials, lots, entries, prices, canSeePrices, priceTable, myId, onSave, onUpdatePriceTable, showInactive, setShowInactive }) {
+const NO_ALERTS = { lowStockIds: new Set(), expiringLotIds: new Set(), expiringMaterialIds: new Set(), expiring: [] };
+
+export default function StockList({ catalog, materials, lots, entries, prices, canSeePrices, priceTable, myId, onSave, onUpdatePriceTable, showInactive, setShowInactive, alerts = NO_ALERTS, openId, setOpenId }) {
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
-  const [openId, setOpenId] = useState(null);
+  const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const expiringByLot = useMemo(() => new Map(alerts.expiring.map(x => [x.lot.id, x])), [alerts]);
 
   const summaries = useMemo(() => {
     const q = query.trim().toLowerCase();
     return materialSummaries(materials, lots, entries).filter(s =>
       (category === 'all' || (category === 'packaging' ? s.material.category === 'packaging' : s.material.category !== 'packaging'))
-      && (!q || `${s.material.name} ${s.material.manufacturer} ${s.material.supplier}`.toLowerCase().includes(q)));
-  }, [materials, lots, entries, category, query]);
+      && (!q || `${s.material.name} ${s.material.manufacturer} ${s.material.supplier}`.toLowerCase().includes(q))
+      && (!onlyAlerts || alerts.lowStockIds.has(s.material.id) || alerts.expiringMaterialIds.has(s.material.id)));
+  }, [materials, lots, entries, category, query, onlyAlerts, alerts]);
+  const alertMaterialCount = new Set([...alerts.lowStockIds, ...alerts.expiringMaterialIds]).size;
 
   const unpricedCount = useMemo(() => {
     if (!canSeePrices) return 0;
@@ -100,6 +106,12 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
             사용 중지 {inactiveCount}개 표시
           </label>
         )}
+        {alertMaterialCount > 0 && (
+          <label style={{ display: 'inline-flex', gap: '4px', alignItems: 'center', cursor: 'pointer' }}>
+            <input type="checkbox" checked={onlyAlerts} onChange={(e) => setOnlyAlerts(e.target.checked)} />
+            알림 있는 원료만 ({alertMaterialCount})
+          </label>
+        )}
         {unpricedCount > 0 && <Badge tone="warn">단가 미입력 로트 {unpricedCount}개</Badge>}
       </div>
 
@@ -121,11 +133,14 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
               const isOpen = openId === s.material.id;
               const materialLots = isOpen ? summarizeLots(lots.filter(l => l.materialId === s.material.id), entries, prices) : [];
               const priceRow = canSeePrices ? priceTable.find(p => p.id === s.material.id) : null;
+              const low = alerts.lowStockIds.has(s.material.id);
+              const expiring = alerts.expiringMaterialIds.has(s.material.id);
+              const rowBg = isOpen ? 'var(--bg-tertiary)' : (low || expiring ? 'rgba(245, 158, 11, 0.08)' : undefined);
               return (
                 <React.Fragment key={s.material.id}>
                   <tr
                     onClick={() => setOpenId(isOpen ? null : s.material.id)}
-                    style={{ cursor: 'pointer', background: isOpen ? 'var(--bg-tertiary)' : undefined }}
+                    style={{ cursor: 'pointer', background: rowBg, boxShadow: low || expiring ? 'inset 3px 0 0 #f59e0b' : undefined }}
                     aria-expanded={isOpen}
                   >
                     <td style={tdStyle}>
@@ -133,8 +148,15 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
                       <strong>{s.material.name}</strong>
                       {s.material.manufacturer && <span style={{ color: 'var(--text-secondary)' }}> · {s.material.manufacturer}</span>}
                       {s.material.isInactive && <> <Badge>사용 중지</Badge></>}
+                      {low && <> <Badge tone="warn">안전 재고 미만</Badge></>}
+                      {expiring && <> <Badge tone="warn">임박 로트</Badge></>}
                     </td>
-                    <td style={numStyle}>{s.hasRecords ? formatQty(s.balance, s.material.unit) : <span style={{ color: 'var(--text-secondary)' }}>기록 없음</span>}</td>
+                    <td style={numStyle}>
+                      {s.hasRecords ? formatQty(s.balance, s.material.unit) : <span style={{ color: 'var(--text-secondary)' }}>기록 없음</span>}
+                      {s.material.safetyStock !== null && s.material.safetyStock !== undefined && (
+                        <div style={{ fontSize: '0.74rem', color: low ? '#b45309' : 'var(--text-secondary)' }}>안전 {formatQty(s.material.safetyStock, s.material.unit)}</div>
+                      )}
+                    </td>
                     <td style={numStyle}>{s.openLotCount}</td>
                     <td style={tdStyle}>{s.nearestExpiry || '—'}</td>
                   </tr>
@@ -160,7 +182,7 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
                               </thead>
                               <tbody>
                                 {materialLots.map(l => (
-                                  <tr key={l.id}>
+                                  <tr key={l.id} style={expiringByLot.has(l.id) ? { background: expiringByLot.get(l.id).expired ? 'rgba(239, 68, 68, 0.08)' : 'rgba(245, 158, 11, 0.10)' } : undefined}>
                                     <td style={tdStyle}>
                                       {l.lotNo}
                                       {l.lotNoInternal && <span style={{ color: 'var(--text-secondary)', fontSize: '0.76rem' }}> (내부)</span>}
@@ -168,7 +190,10 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
                                     </td>
                                     <td style={tdStyle}>{lotStatus(l)}</td>
                                     <td style={tdStyle}>{l.receivedDate}</td>
-                                    <td style={tdStyle}>{l.expiryDate}</td>
+                                    <td style={tdStyle}>
+                                      {l.expiryDate}
+                                      {expiringByLot.has(l.id) && <> {expiryBadge(expiringByLot.get(l.id))}</>}
+                                    </td>
                                     <td style={numStyle}>{formatQty(l.receivedQty, s.material.unit)}</td>
                                     <td style={numStyle}>{l.status === 'rejected' ? '—' : formatQty(l.balance, s.material.unit)}</td>
                                     <td style={tdStyle}>{l.supplier || '—'}</td>

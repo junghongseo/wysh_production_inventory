@@ -5,7 +5,11 @@ import {
   LEDGER_KIND_LABELS, mapCatalogRow, ledgerMaterials, rowToLot, lotToRow, rowToEntry, entryToRow, rowToLotPrice, lotPriceToRow,
   applyPendingLedger, lotBalances, materialBalances, latestLotPrices, summarizeLots, materialSummaries, compareEntries,
   runningBalances, entriesInPeriod, ledgerStartDate, validateStartDate, lotCodeFor, nextInternalLotNo, inputToBase,
-  validateReceipt, buildReceipt, priceDiffers, validateOpening, buildOpening, formatQty
+  validateReceipt, buildReceipt, priceDiffers, validateOpening, buildOpening, formatQty,
+  daysBetween, monthRange, validateMaterialSettings, settingsToMaterialPatch, materialToSettingsForm, settingsChanged,
+  mergeCatalogSettings, canChangeUnit, correctedIds, correctionBlocker, signedQuantityFor, validateCorrection, buildCorrection,
+  lotBalancesAsOf, validateStocktake, buildStocktake, lastStocktakeDate, stocktakeReminder, ledgerAlerts,
+  monthlyLedger, monthlyLedgerSheetRows, monthlyRowNote, MONTHLY_LEDGER_HEADER
 } from './materialLedger.js';
 import { FEATURE_PERMISSIONS, MENU_PERMISSIONS, can } from './permissions.js';
 
@@ -200,6 +204,148 @@ assert(opening.every(o => o.lot.inspectionAppearance === null && o.lot.inspected
 
 console.log('\n[표시]');
 assert(formatQty(1234.5, 'kg') === '1,234.5 g' && LEDGER_KIND_LABELS.reject === '부적합·반품', '수량 표시·구분 이름');
+
+// --- PR D -------------------------------------------------------------------
+let seqD = 0;
+const nid = () => `t${++seqD}`;
+
+console.log('\n[날짜]');
+assert(daysBetween('2026-11-29', '2026-12-06') === 7 && daysBetween('2026-12-06', '2026-11-29') === -7, '날짜 차이');
+assert(daysBetween('', '2026-12-01') === null, '잘못된 날짜는 null');
+assert(monthRange('2026-02').to === '2026-02-28' && monthRange('2028-02').to === '2028-02-29' && monthRange('2026-12').from === '2026-12-01', '월 범위');
+assert(monthRange('2026-13') === null && monthRange('') === null, '잘못된 월');
+
+console.log('\n[원료 설정]');
+const catA = { id: 'a', name: '우유', materialCode: 'MILK' };
+const catB = { id: 'b', name: '설탕', materialCode: '' };
+assert(validateMaterialSettings({ materialCode: ' sugar ', safetyStock: '1000', expiryAlertDays: '7' }, catB, [catA, catB]).length === 0, '올바른 설정 (소문자 코드도 됨)');
+assert(validateMaterialSettings({ materialCode: 'milk' }, catB, [catA, catB]).some(e => e.includes('우유')), '원료코드 중복 (대소문자 무시)');
+assert(validateMaterialSettings({ materialCode: 'MILK' }, catA, [catA, catB]).length === 0, '자기 코드는 중복 아님');
+assert(validateMaterialSettings({ materialCode: 'MI-LK' }, catB, []).length === 1, '하이픈 불가');
+assert(validateMaterialSettings({ safetyStock: '-1', expiryAlertDays: '1.5' }, catB, []).length === 2, '안전 재고 음수·일수 소수 불가');
+assert(validateMaterialSettings({ safetyStock: '', expiryAlertDays: '' }, catB, []).length === 0, '빈칸은 기본값');
+const patch = settingsToMaterialPatch({ ledgerExcluded: true, isInactive: false, safetyStock: '', expiryAlertDays: '', materialCode: ' ab1 ' });
+assert(patch.ledgerExcluded === true && patch.safetyStock === null && patch.expiryAlertDays === 7 && patch.materialCode === 'AB1', '설정 → 저장 값');
+const formOf = materialToSettingsForm({ safetyStock: 500, expiryAlertDays: 3, materialCode: 'X' });
+assert(formOf.safetyStock === '500' && formOf.expiryAlertDays === '3' && formOf.ledgerExcluded === false, '저장 값 → 입력');
+assert(!settingsChanged(formOf, { safetyStock: 500, expiryAlertDays: 3, materialCode: 'X' }) && settingsChanged({ ...formOf, isInactive: true }, { safetyStock: 500, expiryAlertDays: 3, materialCode: 'X' }), '바뀜 판단');
+const mergedCat = mergeCatalogSettings(
+  [{ id: 'a', name: '우유', ledgerExcluded: false, safetyStock: null }, { id: 'z', name: 'Z', ledgerExcluded: false }],
+  [{ id: 'a', name: '우유(새)', ledgerExcluded: true, safetyStock: 100 }, { id: 'z', name: 'Z' }]
+);
+assert(mergedCat[0].ledgerExcluded === true && mergedCat[0].safetyStock === 100 && mergedCat[0].name === '우유(새)', '단가표 설정을 목록에 덮어 보임');
+assert(mergedCat[1].ledgerExcluded === false, '단가표에 칸이 없으면 목록 값 유지');
+assert(mergeCatalogSettings([catA], []) .length === 1, '단가표가 없으면 그대로');
+assert(canChangeUnit('g', 'kg', true) && !canChangeUnit('g', 'ml', true) && !canChangeUnit('개', 'g', true) && canChangeUnit('g', 'ml', false), '단위 계열 변경 차단');
+
+console.log('\n[정정]');
+const useEntry = { id: 'u1', materialId: 'milk', lotId: 'L1', entryDate: '2026-12-03', kind: 'use', quantity: -500, source: 'manual' };
+const recEntry = { id: 'r1', materialId: 'milk', lotId: 'L1', entryDate: '2026-12-02', kind: 'receipt', quantity: 1000 };
+const corr = { id: 'c1', materialId: 'milk', lotId: 'L1', entryDate: '2026-12-03', kind: 'correction', quantity: 500, correctsId: 'u1' };
+assert(correctionBlocker(useEntry, [useEntry]) === null, '사용 기록 정정 가능');
+assert(correctionBlocker(useEntry, [useEntry, corr]) !== null, '이미 정정된 기록은 불가');
+assert(correctionBlocker(corr, [corr]) !== null, '정정 기록은 다시 정정 불가');
+assert(correctionBlocker({ ...recEntry, kind: 'reject', quantity: 0 }, []) !== null, '부적합 기록 불가');
+assert(correctionBlocker({ ...recEntry, pending: true }, []) !== null, '전송 대기 기록 불가');
+assert(correctedIds([useEntry, corr]).has('u1'), '정정된 id');
+assert(signedQuantityFor('use', 300) === -300 && signedQuantityFor('receipt', 300) === 300 && signedQuantityFor('adjust', -5) === -5, '바른 수량 부호');
+assert(validateCorrection(useEntry, { reason: '' }, { entries: [useEntry] }).length === 1, '사유 필수');
+assert(validateCorrection(useEntry, { reason: '오기', replaceQty: '' }, { entries: [useEntry] }).length === 0, '취소만');
+assert(validateCorrection(useEntry, { reason: '오기', replaceQty: '500' }, { entries: [useEntry] }).length === 1, '같은 수량이면 오류');
+assert(validateCorrection(useEntry, { reason: '오기', replaceQty: '0' }, { entries: [useEntry] }).length === 1, '0 불가');
+assert(validateCorrection(useEntry, { reason: '오기', replaceQty: '300' }, { entries: [useEntry], material: { ledgerExcluded: true } }).length === 1, '관리 제외 원료는 취소만');
+const built = buildCorrection(useEntry, { reason: ' 오기 ', replaceQty: '300' }, { newId: nid, userId: 'me' });
+assert(built.length === 2 && built[0].kind === 'correction' && built[0].quantity === 500 && built[0].correctsId === 'u1' && built[0].lotId === 'L1', '정정 기록은 원래 수량을 정확히 취소');
+assert(built[0].reason === '오기' && built[0].entryDate === '2026-12-03' && built[0].createdBy === 'me', '정정 사유·일자·작성자');
+assert(built[1].kind === 'use' && built[1].quantity === -300 && built[1].reason === '정정: 오기' && !built[1].correctsId, '새 기록');
+assert(lotBalances([recEntry, useEntry, ...built]).get('L1') === 700, '정정 후 잔량 = 1000 - 300');
+assert(buildCorrection(recEntry, { reason: 'x' }, { newId: nid }).length === 1, '바른 수량이 없으면 취소만');
+const rowC = entryToRow(built[0]);
+assert(rowC.corrects_id === 'u1' && rowC.kind === 'correction', '정정 기록 → DB 행');
+
+console.log('\n[실사]');
+const stLots = [
+  { id: 'L1', materialId: 'milk', lotNo: 'A', status: 'accepted' },
+  { id: 'L2', materialId: 'milk', lotNo: 'B', status: 'accepted' }
+];
+const stEntries = [
+  { id: 'o1', materialId: 'milk', lotId: 'L1', entryDate: '2026-12-01', kind: 'opening', quantity: 1000 },
+  { id: 'o2', materialId: 'milk', lotId: 'L2', entryDate: '2026-12-01', kind: 'opening', quantity: 400 },
+  { id: 'x1', materialId: 'milk', lotId: 'L1', entryDate: '2026-12-10', kind: 'use', quantity: -200 }
+];
+assert(lotBalancesAsOf(stEntries, '2026-12-05').get('L1') === 1000 && lotBalancesAsOf(stEntries, '2026-12-10').get('L1') === 800, '그날까지 잔량');
+const stForm = { date: '2026-12-10', reason: '월간 실사', counts: { L1: '780', L2: '400' } };
+assert(validateStocktake(stForm, { startDate: '2026-12-01', today: '2026-12-10' }).length === 0, '올바른 실사');
+assert(validateStocktake({ ...stForm, counts: { L1: '' } }, { startDate: '2026-12-01', today: '2026-12-10' }).length === 1, '한 로트 이상');
+assert(validateStocktake({ ...stForm, reason: '', date: '2026-11-30' }, { startDate: '2026-12-01', today: '2026-12-10' }).length === 2, '사유·시작일 검사');
+assert(validateStocktake(stForm, { startDate: null }).length === 1, '기초 재고 없으면 불가');
+assert(validateStocktake({ ...stForm, counts: { L1: '-1' } }, { startDate: '2026-12-01' }).length === 1, '음수 불가');
+const st = buildStocktake(stForm, stLots, stEntries, { newId: nid, userId: 'me' });
+assert(st.length === 2 && st[0].book === 800 && st[0].diff === -20 && st[0].entry.quantity === -20 && st[0].entry.kind === 'adjust', '차이만큼 조정');
+assert(st[1].diff === 0 && st[1].entry.quantity === 0, '차이가 없어도 0으로 남김');
+assert(st[0].entry.reason === '월간 실사' && st[0].entry.entryDate === '2026-12-10', '실사 사유·일자');
+assert(buildStocktake({ ...stForm, date: '2026-12-05' }, stLots, stEntries, { newId: nid })[0].diff === -220, '실사일 기준 장부');
+
+console.log('\n[실사 알림]');
+assert(stocktakeReminder([], '2026-12-31').due === false, '기초 재고 전에는 알림 없음');
+assert(stocktakeReminder(stEntries, '2026-12-30').due === false && stocktakeReminder(stEntries, '2026-12-31').due === true, '시작일부터 30일');
+const withSt = [...stEntries, st[1].entry];
+assert(lastStocktakeDate(withSt) === '2026-12-10', '마지막 실사일');
+assert(stocktakeReminder(withSt, '2027-01-08').due === false && stocktakeReminder(withSt, '2027-01-09').due === true, '마지막 실사부터 30일');
+
+console.log('\n[알림]');
+const alMaterials = [
+  { id: 'milk', name: '우유', safetyStock: 2000, expiryAlertDays: 7 },
+  { id: 'sugar', name: '설탕', safetyStock: 100, expiryAlertDays: 3 },
+  { id: 'none', name: '기록 없음', safetyStock: 50, expiryAlertDays: 7 }
+];
+const alLots = [
+  { id: 'L1', materialId: 'milk', lotNo: 'A', expiryDate: '2026-12-08', status: 'accepted' },
+  { id: 'L2', materialId: 'milk', lotNo: 'B', expiryDate: '2026-11-30', status: 'accepted' },
+  { id: 'L3', materialId: 'sugar', lotNo: 'S', expiryDate: '2026-12-05', status: 'accepted' },
+  { id: 'L4', materialId: 'sugar', lotNo: 'R', expiryDate: '2026-12-02', status: 'rejected' },
+  { id: 'L5', materialId: 'milk', lotNo: 'C', expiryDate: '2026-12-02', status: 'accepted' }
+];
+const alEntries = [
+  { id: 'e1', materialId: 'milk', lotId: 'L1', entryDate: '2026-11-25', kind: 'opening', quantity: 1000 },
+  { id: 'e2', materialId: 'milk', lotId: 'L2', entryDate: '2026-11-25', kind: 'opening', quantity: 300 },
+  { id: 'e3', materialId: 'sugar', lotId: 'L3', entryDate: '2026-11-25', kind: 'opening', quantity: 500 },
+  { id: 'e4', materialId: 'sugar', lotId: 'L4', entryDate: '2026-11-26', kind: 'reject', quantity: 0 },
+  { id: 'e5', materialId: 'milk', lotId: 'L5', entryDate: '2026-11-25', kind: 'opening', quantity: 100 },
+  { id: 'e6', materialId: 'milk', lotId: 'L5', entryDate: '2026-11-27', kind: 'use', quantity: -100 }
+];
+const al = ledgerAlerts(alMaterials, alLots, alEntries, '2026-12-01');
+assert(al.lowStock.length === 1 && al.lowStock[0].material.id === 'milk' && al.lowStock[0].balance === 1300, '안전 재고 미만 (기록 없는 원료는 제외)');
+assert(al.expiring.map(x => x.lot.id).join() === 'L2,L1', '임박 로트: 지난 것 먼저, 잔량 0·부적합·기간 밖 제외');
+assert(al.expiring[0].expired === true && al.expiring[0].daysLeft === -1 && al.expiring[1].daysLeft === 7, '남은 일수');
+assert(al.count === 3 && al.lowStockIds.has('milk') && al.expiringLotIds.has('L1') && al.expiringMaterialIds.has('milk'), '알림 수·강조용 id');
+assert(ledgerAlerts(alMaterials, alLots, alEntries, '2026-12-02').expiring.some(x => x.lot.id === 'L3'), '원료별 알림 일수 (설탕 3일)');
+assert(ledgerAlerts([{ ...alMaterials[0], safetyStock: null }], alLots, alEntries, '2026-11-01').count === 0, '안전 재고 없으면 알림 없음');
+
+console.log('\n[월간 수불부]');
+const mlMat = { id: 'milk', name: '우유', unit: 'kg' };
+const mlLots = [{ id: 'L1', materialId: 'milk', lotNo: 'A', expiryDate: '2027-01-10', inspectedBy: 'insp' }];
+const mlEntries = [
+  { id: 'a', materialId: 'milk', lotId: 'L1', entryDate: '2026-11-30', kind: 'opening', quantity: 1000, createdBy: 'boss', createdAt: '1' },
+  { id: 'b', materialId: 'milk', lotId: 'L1', entryDate: '2026-12-02', kind: 'receipt', quantity: 500, createdBy: 'w', createdAt: '2' },
+  { id: 'c', materialId: 'milk', lotId: 'L1', entryDate: '2026-12-03', kind: 'use', quantity: -300, createdBy: 'w', createdAt: '3' },
+  { id: 'd', materialId: 'milk', lotId: 'L1', entryDate: '2026-12-03', kind: 'correction', quantity: 300, correctsId: 'c', reason: '오기', createdBy: 'boss', createdAt: '4' },
+  { id: 'e', materialId: 'milk', lotId: 'L1', entryDate: '2027-01-01', kind: 'use', quantity: -10, createdBy: 'w', createdAt: '5' },
+  { id: 'f', materialId: 'other', lotId: 'X', entryDate: '2026-12-05', kind: 'use', quantity: -1, createdBy: 'w', createdAt: '6' }
+];
+const names = { boss: '대표', w: '작업자', insp: '검사자' };
+const ml = monthlyLedger(mlMat, mlLots, mlEntries, '2026-12', (id) => names[id]);
+assert(ml.carried === 1000 && ml.closing === 1500 && ml.rows.length === 3, '전월 이월·월말 잔량·그달 기록만');
+assert(ml.rows.map(r => r.balance).join() === '1500,1200,1500', '줄마다 잔량');
+assert(ml.rows[0].checker === '검사자' && ml.rows[1].checker === '작업자' && ml.rows[2].checker === '대표', '확인자: 입고는 검사자, 그 밖은 작성자');
+assert(ml.rows[1].corrected === true && ml.rows[2].kindLabel === '정정' && ml.rows[0].lotNo === 'A' && ml.rows[0].expiryDate === '2027-01-10', '정정 표시·로트·유통기한');
+assert(ml.totalIn === 800 && ml.totalOut === 300, '들어옴·나감 합계');
+assert(monthlyLedger(mlMat, mlLots, mlEntries, 'bad') === null, '잘못된 월');
+const sheet = monthlyLedgerSheetRows(ml);
+assert(sheet[1].join() === MONTHLY_LEDGER_HEADER.join() && MONTHLY_LEDGER_HEADER.slice(0, 7).join() === '일자,구분,수량,잔량,로트,유통기한,확인자', '엑셀 머리글');
+assert(sheet[2][1] === '전월 이월' && sheet[2][3] === 1000 && sheet.length === 2 + 1 + 3 + 1, '이월 줄과 합계 줄');
+assert(sheet[4][7] === '정정됨' && sheet[5][7] === '오기' && sheet[0][0].includes('단위 g'), '비고·단위');
+assert(monthlyRowNote({ corrected: true, reason: 'x' }) === '정정됨 · x', '비고 합치기');
 
 if (totalFailed > 0) {
   console.error(`\n💥 FAILED: ${totalFailed}, Passed: ${totalPassed}`);

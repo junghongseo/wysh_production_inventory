@@ -2,12 +2,14 @@ import React from 'react';
 import { useWysh } from '../WyshContext';
 import { useAuth } from '../AuthContext';
 import { canViewTab, countUnconfirmedReports, countUnverifiedOutflows } from '../utils/permissions';
+import useLedgerAlertCount from './ledger/useLedgerAlertCount';
 
 const Navbar = ({ activeTab, setActiveTab, onOpenAppSettings, appSettingsModalOpen }) => {
-  const { reports, inventory } = useWysh();
+  const { reports, inventory, materialCosts } = useWysh();
   const { profile, can } = useAuth();
   const isAdmin = can('admin');
   const showTab = (tab) => canViewTab(profile, tab);
+  const ledgerAlertCount = useLedgerAlertCount(showTab('ledger-view'), can('recipes.cost') ? materialCosts : []);
 
   const visibleUnconfirmedReportsCount = countUnconfirmedReports(profile, reports);
   const unverifiedInventoryCount = countUnverifiedOutflows(profile, inventory);
@@ -143,6 +145,24 @@ const Navbar = ({ activeTab, setActiveTab, onOpenAppSettings, appSettingsModalOp
           </svg>
           <span className="nav-label">원료 수불부</span>
           <span className="nav-label-short">수불부</span>
+          {ledgerAlertCount > 0 && (
+            <span className="nav-badge" title="안전 재고 미만 원료 + 유통기한 임박 로트" style={{
+              backgroundColor: '#f59e0b',
+              color: '#ffffff',
+              fontSize: '0.7rem',
+              padding: '2px 6px',
+              borderRadius: '10px',
+              fontWeight: 'bold',
+              marginLeft: '6px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 2px 4px rgba(245, 158, 11, 0.2)',
+              lineHeight: '1'
+            }}>
+              <span className="nav-badge-prefix">알림 </span>{ledgerAlertCount}
+            </span>
+          )}
         </button>
       )}
       {isAdmin && (
