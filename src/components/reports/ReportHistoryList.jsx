@@ -2,6 +2,9 @@ import React from 'react';
 import ReportHistoryItem from './ReportHistoryItem';
 import { REPORT_TYPE_NAMES } from './reportTypeLabels';
 
+// 원료 사용량을 확정하는 리포트 (원료 수불부 2단계). 병입은 다음 PR.
+const USAGE_REPORT_TYPES = ['fermentation'];
+
 // Left: 리포트 작성 이력 목록
 const ReportHistoryList = ({
   activeReportType,
@@ -13,7 +16,8 @@ const ReportHistoryList = ({
   canConfirmAll,
   onSelect,
   onConfirm,
-  onDelete
+  onDelete,
+  onConfirmUsage
 }) => {
   const getPlanName = (planId) => {
     const plan = plans.find(p => p.id === planId);
@@ -57,6 +61,7 @@ const ReportHistoryList = ({
               onSelect={onSelect}
               onConfirm={onConfirm}
               onDelete={onDelete}
+              onConfirmUsage={onConfirmUsage && USAGE_REPORT_TYPES.includes(rep.type) ? onConfirmUsage : null}
             />
           ))
         )}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useWysh } from '../WyshContext';
 import { useAuth } from '../AuthContext';
 import AgitatorConfirmModal from './modals/AgitatorConfirmModal';
@@ -13,6 +13,8 @@ import ReportPlanSelect from './reports/ReportPlanSelect';
 import ReportViewStyles from './reports/ReportViewStyles';
 import PhGauge from './reports/PhGauge';
 import { REPORT_TYPE_NAMES } from './reports/reportTypeLabels';
+import UsageConfirmModal from './ledger/UsageConfirmModal';
+import { suggestFermentationUsage } from '../utils/materialLedger';
 import {
   getAvailablePlans,
   getAvailableSensoryTargets,
@@ -28,6 +30,9 @@ const ReportsView = () => {
   const { plans, products, reports, addReport, updateReport, deleteReport, updateActualQty } = useWysh();
   const { can, profile } = useAuth();
   const canConfirmAll = can('reports.confirm');
+  // 원료 수불부: 발효 리포트 제출 뒤 원료 사용량 확정 (수불부 메뉴 권한)
+  const canConfirmUsage = can('menu.ledger');
+  const [usageTarget, setUsageTarget] = useState(null); // { planId, reportId }
   const myName = profile?.display_name || '';
 
   const lastInitializedPlanIdRef = useRef(null);
@@ -612,8 +617,9 @@ const ReportsView = () => {
       });
       alert('발효 리포트가 안전하게 수정되었습니다.');
     } else {
-      addReport(reportData);
+      const created = addReport(reportData);
       alert('발효 리포트가 안전하게 등록되었습니다.');
+      if (canConfirmUsage && created) setUsageTarget({ planId: created.planId, reportId: created.id });
     }
 
     handleResetForm();
@@ -664,6 +670,16 @@ const ReportsView = () => {
       }
     }
   };
+
+  // 원료 사용 확정 대상 계획과 제안값 (발효: 생산계획 배합 계산값)
+  const usageTargetPlan = useMemo(
+    () => (usageTarget ? plans.find(p => p.id === usageTarget.planId) || null : null),
+    [usageTarget, plans]
+  );
+  const suggestUsage = useCallback(
+    (catalog) => suggestFermentationUsage(usageTargetPlan, products, catalog),
+    [usageTargetPlan, products]
+  );
 
   // Filtered reports list
   const filteredReports = useMemo(() => {
@@ -719,6 +735,7 @@ const ReportsView = () => {
           onSelect={handleSelectReport}
           onConfirm={handleConfirmReport}
           onDelete={handleDelete}
+          onConfirmUsage={canConfirmUsage ? (rep) => setUsageTarget({ planId: rep.planId, reportId: rep.id }) : null}
         />
 
         {/* Right: Report Form */}
@@ -924,6 +941,17 @@ const ReportsView = () => {
         onClose={() => {
           setIsAgitatorModalOpen(false);
         }}
+      />
+
+      <UsageConfirmModal
+        isOpen={!!usageTargetPlan}
+        onClose={() => setUsageTarget(null)}
+        plan={usageTargetPlan}
+        planLabel={usageTargetPlan?.name}
+        source="fermentation"
+        sourceId={usageTarget?.reportId}
+        suggest={suggestUsage}
+        title="발효 리포트 · 원료 사용 확정"
       />
     </div>
   );

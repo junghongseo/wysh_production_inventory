@@ -13,6 +13,9 @@ import ProductRegistrationModal from './components/modals/ProductRegistrationMod
 import ModifyQtyModal from './components/modals/ModifyQtyModal';
 import ConfirmModal from './components/modals/ConfirmModal';
 import { getProductUsage } from './utils/productUsage';
+import { fetchMaterialUsagePlanIds } from './services/supabaseService';
+import { getOutbox } from './services/outbox';
+import { plansWithUsage } from './utils/materialLedger';
 import MemoModal from './components/modals/MemoModal';
 import CalendarNoteModal from './components/modals/CalendarNoteModal';
 import AppSettingsModal from './components/modals/AppSettingsModal';
@@ -210,7 +213,35 @@ const App = () => {
     setModifyQtyModal({ isOpen: true, planId, productId });
   };
 
-  const handleDeletePlan = (planId) => {
+  // 원료 사용량이 확정된 생산계획은 삭제하지 않는다 (수불부 기록은 지울 수 없음. 설계 문서 6장)
+  const handleDeletePlan = async (planId) => {
+    let used;
+    try {
+      used = await fetchMaterialUsagePlanIds();
+    } catch (e) {
+      console.warn('Plan ledger usage check failed:', e);
+      setConfirmModal({
+        isOpen: true,
+        title: '지금은 삭제할 수 없습니다',
+        message: '원료 수불부에 이 계획의 사용 기록이 있는지 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.',
+        onConfirm: null
+      });
+      return;
+    }
+    const queued = getOutbox().filter(e => e.payload && (e.kind === 'ledgerEntry' || e.kind === 'ledgerUsageConfirmation'));
+    const pendingPlans = plansWithUsage(
+      queued.filter(e => e.kind === 'ledgerUsageConfirmation').map(e => e.payload),
+      queued.filter(e => e.kind === 'ledgerEntry').map(e => e.payload)
+    );
+    if (used.has(planId) || pendingPlans.has(planId)) {
+      setConfirmModal({
+        isOpen: true,
+        title: '삭제할 수 없는 생산 계획',
+        message: '이 생산 계획은 원료 사용량이 확정되어 원료 수불부에 기록이 있습니다. 수불부 기록은 지울 수 없으므로 계획도 삭제할 수 없습니다. 잘못 확정했다면 원료 수불부에서 정정 기록으로 바로잡아 주세요.',
+        onConfirm: null
+      });
+      return;
+    }
     triggerConfirm(
       '생산 계획 삭제',
       '정말로 이 생산 계획을 삭제하시겠습니까? 관련 재고 기록도 함께 삭제됩니다.',

@@ -1,5 +1,7 @@
 // 원료 수불부 순수 함수. docs/material-ledger-design.md 참고.
 // 수량은 기본 단위(g, ml, 개)로 저장한다.
+import { computeStandardYogurtRecipe } from './recipeCalculator.js';
+import { findBaseIngredient } from './baseYogurt.js';
 
 // 단위 계열. SQL public.material_unit_family() 와 같은 규칙.
 export const unitFamily = (unit) => {
@@ -175,15 +177,16 @@ export const lotPriceToRow = (p) => ({
 export const LEDGER_OUTBOX_KINDS = {
   ledgerLot: 'lots',
   ledgerEntry: 'entries',
-  ledgerLotPrice: 'prices'
+  ledgerLotPrice: 'prices',
+  ledgerUsageConfirmation: 'confirmations'
 };
 
 /**
  * 서버에서 읽은 로트·기록·단가에, 아직 전송되지 않은(대기 중인) 항목을 더해 보여 준다.
  * 추가만 하는 기록이므로 id 가 이미 있으면 서버 값을 쓴다. 대기 항목에는 pending: true.
  */
-export const applyPendingLedger = ({ lots = [], entries = [], prices = [] }, queue = []) => {
-  const out = { lots: lots.slice(), entries: entries.slice(), prices: prices.slice() };
+export const applyPendingLedger = ({ lots = [], entries = [], prices = [], confirmations = [] }, queue = []) => {
+  const out = { lots: lots.slice(), entries: entries.slice(), prices: prices.slice(), confirmations: confirmations.slice() };
   queue.forEach(({ kind, op, key, payload }) => {
     const list = LEDGER_OUTBOX_KINDS[kind];
     if (!list || op !== 'upsert' || !payload) return;
@@ -828,3 +831,229 @@ export const monthlyLedgerSheetRows = (report) => {
     [report.to, '월 합계', '', report.closing, '', '', '', `들어옴 ${report.totalIn} · 나감 ${report.totalOut}`]
   ];
 };
+
+// ---------------------------------------------------------------------------
+// 2단계: 생산 연동 — 사용량 제안, 로트 자동 배정, 사용 확정 (설계 문서 4장)
+// ---------------------------------------------------------------------------
+
+export const USAGE_SOURCE_LABELS = {
+  fermentation: '발효 리포트',
+  bottling: '병입 리포트',
+  semi: '반제품 생산',
+  shipping: '출고표'
+};
+
+// 확정 줄 상태: 썼음 / 안 씀(0) / 로트가 없어 기록 못 함(미확정으로 남는다)
+export const USAGE_LINE_STATUS = { used: 'used', notUsed: 'not_used', noLot: 'no_lot' };
+
+const roundSuggest = (n) => Math.round(Number(n) * 10) / 10;
+
+/**
+ * 레시피 줄들을 원료별 제안값으로 모은다.
+ * rows: [{ ing, grams }] — grams 는 그 줄에 드는 g (ml 원료는 1 g = 1 ml 로 본다. 원가 계산과 같은 규칙)
+ * 무상·반제품 줄은 뺀다. 단가표에 연결되지 않은 줄, 관리 제외 원료, 개 단위 원료는 따로 알려 준다.
+ */
+const collectUsage = (rows, catalog) => {
+  const byId = new Map(catalog.map(m => [m.id, m]));
+  const lines = new Map();
+  const skipped = { unlinked: [], excluded: [], countUnit: [] };
+  const note = (list, name) => { if (name && !list.includes(name)) list.push(name); };
+  rows.forEach(({ ing, grams }) => {
+    if (!ing || ing.subProductId || ing.materialId === '__free__') return;
+    const name = String(ing.name || '').trim();
+    const material = ing.materialId ? byId.get(ing.materialId) : null;
+    if (!material) { note(skipped.unlinked, name || '(이름 없음)'); return; }
+    if (material.ledgerExcluded) { note(skipped.excluded, material.name); return; }
+    if (unitFamily(material.unit) === 'count') { note(skipped.countUnit, material.name); return; }
+    const prev = lines.get(material.id);
+    const raw = (prev ? prev.raw : 0) + (Number(grams) || 0);
+    lines.set(material.id, { materialId: material.id, name: material.name, unit: material.unit, raw });
+  });
+  return {
+    lines: [...lines.values()]
+      .map(({ raw, ...l }) => ({ ...l, suggested: roundSuggest(raw) }))
+      .filter(l => l.suggested > 0),
+    skipped
+  };
+};
+
+/**
+ * 요거트 생산계획의 원재료 제안값 (발효 리포트에서 확정).
+ * 합산 베이스 배합(플레인 품목 + 맛 품목의 베이스 요거트분) + 맛 레시피의 원재료 줄.
+ * 맛 레시피의 베이스 요거트 줄과 반제품 줄은 뺀다(반제품 원료는 반제품 계획에서 확정).
+ * @returns {{ lines: {materialId,name,unit,suggested}[], skipped: { unlinked, excluded, countUnit } } | null}
+ */
+export const suggestFermentationUsage = (plan, products = [], catalog = []) => {
+  if (!plan || plan.planType === 'sub_ingredient') return null;
+  const recipe = computeStandardYogurtRecipe(plan, products);
+  if (!recipe) return null;
+  const rows = [];
+  const { baseProduct, totalBaseInputWeightG } = recipe.combinedBaseDetails || {};
+  (baseProduct?.ingredients || []).forEach(ing => {
+    rows.push({ ing, grams: (totalBaseInputWeightG || 0) * ((Number(ing.ratio) || 0) / 100) });
+  });
+  (recipe.itemDetailsList || []).filter(d => d.product?.isFlavor).forEach(d => {
+    const baseIng = findBaseIngredient(d.product, products);
+    (d.product.ingredients || []).forEach(ing => {
+      if (ing === baseIng) return;
+      rows.push({ ing, grams: (d.itemInputWeightG || 0) * ((Number(ing.ratio) || 0) / 100) });
+    });
+  });
+  return collectUsage(rows, catalog);
+};
+
+/** 로트 정렬: 유통기한 빠른 순 → 입고일 → 로트번호 */
+const compareLotsFefo = (a, b) => (a.expiryDate || '').localeCompare(b.expiryDate || '')
+  || (a.receivedDate || '').localeCompare(b.receivedDate || '')
+  || (a.lotNo || '').localeCompare(b.lotNo || '');
+
+/**
+ * 그날 쓸 수 있는 로트: 정상 로트이고 그날까지 입고된 것. 유통기한 빠른 순.
+ * available = min(그날까지 잔량, 지금 잔량) — 그날 뒤에 쓴 양까지 다시 쓰지 않도록.
+ */
+export const usableLots = (materialId, lots = [], entries = [], date = '') => {
+  const asOf = lotBalancesAsOf(entries, date);
+  const now = lotBalances(entries);
+  return lots
+    .filter(l => l.materialId === materialId && l.status === 'accepted' && (!date || !l.receivedDate || l.receivedDate <= date))
+    .map(l => ({ ...l, available: Math.max(0, Math.min(asOf.get(l.id) || 0, now.get(l.id) || 0)) }))
+    .sort(compareLotsFefo);
+};
+
+/**
+ * 사용량을 로트에 자동 배정한다 (유통기한 빠른 순). 장부보다 많으면 막지 않고 남는 양을 마지막 로트에 얹는다.
+ * usable: usableLots() 결과
+ * @returns {{ allocations: {lotId, qty}[], overdraw: number, noLot: boolean }}
+ */
+export const allocateLots = (qty, usable = []) => {
+  const want = roundQty(qty);
+  if (usable.length === 0) return { allocations: [], overdraw: 0, noLot: true };
+  if (!(want > 0)) return { allocations: [], overdraw: 0, noLot: false };
+  const allocations = [];
+  let left = want;
+  usable.forEach(l => {
+    if (left <= 0 || !(l.available > 0)) return;
+    const take = roundQty(Math.min(left, l.available));
+    allocations.push({ lotId: l.id, qty: take });
+    left = roundQty(left - take);
+  });
+  const overdraw = left > 0 ? left : 0;
+  if (overdraw > 0) {
+    // 잔량을 쓴 마지막 로트(하나도 없으면 유통기한이 가장 늦은 로트)에 초과분을 얹는다
+    if (allocations.length > 0) {
+      const last = allocations[allocations.length - 1];
+      last.qty = roundQty(last.qty + overdraw);
+    } else {
+      allocations.push({ lotId: usable[usable.length - 1].id, qty: overdraw });
+    }
+  }
+  return { allocations, overdraw, noLot: false };
+};
+
+/** 배정 중 장부 잔량을 넘는 로트: [{ lotId, over }] (경고 + 실사 필요) */
+export const overdrawnLots = (allocations = [], usable = []) => {
+  const avail = new Map(usable.map(l => [l.id, l.available || 0]));
+  return allocations
+    .map(a => ({ lotId: a.lotId, over: roundQty((Number(a.qty) || 0) - (avail.get(a.lotId) || 0)) }))
+    .filter(x => x.over > 0);
+};
+
+/**
+ * 사용 확정 입력 검사.
+ * form: { date, lines: [{ materialId, name, status, allocations: [{lotId, qty}] }] }
+ */
+export const validateUsage = (form, { startDate = null, today = '' } = {}) => {
+  const errors = [];
+  if (!startDate) errors.push('수불부 시작일(기초 재고)이 없어 사용량을 기록할 수 없습니다. 기초 재고부터 입력하세요.');
+  if (!form.date) errors.push('사용 일자를 입력하세요.');
+  else {
+    if (startDate && form.date < startDate) errors.push(`사용 일자가 수불부 시작일(${startDate})보다 빠릅니다.`);
+    if (today && form.date > today) errors.push('사용 일자는 오늘 이후로 입력할 수 없습니다.');
+  }
+  const lines = form.lines || [];
+  if (lines.length === 0) errors.push('확정할 원료가 없습니다.');
+  lines.forEach(l => {
+    if (l.status !== USAGE_LINE_STATUS.used) return;
+    const allocs = l.allocations || [];
+    if (allocs.length === 0) errors.push(`${l.name}: 로트를 고르세요.`);
+    else if (allocs.some(a => isBlank(a.qty) || !Number.isFinite(Number(a.qty)) || Number(a.qty) < 0)) {
+      errors.push(`${l.name}: 로트별 수량은 0 이상 숫자로 입력하세요.`);
+    } else if (!(allocs.reduce((s, a) => s + Number(a.qty), 0) > 0)) {
+      errors.push(`${l.name}: 사용량을 0보다 크게 입력하세요 (쓰지 않았으면 "안 씀"을 고르세요).`);
+    }
+  });
+  return errors;
+};
+
+/**
+ * 사용 확정 → 사용 기록(로트마다 음수) + 확정 기록 1건.
+ * 확정 기록 lines: [{ materialId, suggested, quantity, status }] — 로트 없는 줄은 no_lot 으로 남아 미확정으로 보인다.
+ * @returns {{ entries: object[], confirmation: object }}
+ */
+export const buildUsage = (form, { planId, source, sourceId = null, newId, userId = null }) => {
+  const entries = [];
+  const lines = (form.lines || []).map(l => {
+    if (l.status !== USAGE_LINE_STATUS.used) {
+      return { materialId: l.materialId, suggested: l.suggested ?? null, quantity: 0, status: l.status };
+    }
+    let total = 0;
+    (l.allocations || []).forEach(a => {
+      const qty = roundQty(a.qty);
+      if (!(qty > 0)) return;
+      total = roundQty(total + qty);
+      entries.push({
+        id: newId(), materialId: l.materialId, lotId: a.lotId, entryDate: form.date, kind: 'use',
+        quantity: -qty, source, sourceId, planId, reason: '', createdBy: userId
+      });
+    });
+    return { materialId: l.materialId, suggested: l.suggested ?? null, quantity: total, status: USAGE_LINE_STATUS.used };
+  });
+  const confirmation = { id: newId(), planId, source, sourceId, usageDate: form.date, lines, createdBy: userId };
+  return { entries, confirmation };
+};
+
+/**
+ * 계획·출처의 확정 상태. 같은 원료는 가장 나중 확정 기록의 줄을 본다(로트가 생긴 뒤 다시 확정한 경우).
+ * @returns {{ state: 'none'|'partial'|'done', confirmations: object[], lineByMaterial: Map, pendingMaterialIds: string[] }}
+ */
+export const usageStatus = (planId, source, confirmations = []) => {
+  const mine = confirmations
+    .filter(c => c.planId === planId && c.source === source)
+    .sort((a, b) => (a.createdAt || LATEST).localeCompare(b.createdAt || LATEST) || String(a.id).localeCompare(String(b.id)));
+  const lineByMaterial = new Map();
+  mine.forEach(c => (c.lines || []).forEach(l => lineByMaterial.set(l.materialId, { ...l, confirmationId: c.id, usageDate: c.usageDate })));
+  const pendingMaterialIds = [...lineByMaterial.values()].filter(l => l.status === USAGE_LINE_STATUS.noLot).map(l => l.materialId);
+  const state = mine.length === 0 ? 'none' : (pendingMaterialIds.length > 0 ? 'partial' : 'done');
+  return { state, confirmations: mine, lineByMaterial, pendingMaterialIds };
+};
+
+/** 사용량이 확정된(확정 기록이나 사용 기록이 있는) 생산계획 id */
+export const plansWithUsage = (confirmations = [], entries = []) => new Set([
+  ...confirmations.map(c => c.planId),
+  ...entries.filter(e => e.planId).map(e => e.planId)
+].filter(Boolean));
+
+// --- 확정 기록 DB 행 ↔ 화면 객체 --------------------------------------------------
+
+export const rowToConfirmation = (r) => ({
+  id: r.id,
+  planId: r.plan_id,
+  source: r.source,
+  sourceId: r.source_id || null,
+  usageDate: r.usage_date,
+  lines: Array.isArray(r.lines)
+    ? r.lines.map(l => ({ materialId: l.material_id, suggested: numOrNull(l.suggested), quantity: Number(l.quantity) || 0, status: l.status }))
+    : [],
+  createdBy: r.created_by || null,
+  createdAt: r.created_at || null
+});
+
+export const confirmationToRow = (c) => ({
+  id: c.id,
+  plan_id: c.planId,
+  source: c.source,
+  source_id: c.sourceId || null,
+  usage_date: c.usageDate,
+  lines: (c.lines || []).map(l => ({ material_id: l.materialId, suggested: l.suggested ?? null, quantity: l.quantity, status: l.status })),
+  ...(c.createdBy ? { created_by: c.createdBy } : {})
+});

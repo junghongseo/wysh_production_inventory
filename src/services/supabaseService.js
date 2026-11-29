@@ -750,3 +750,35 @@ const insertOnce = async (table, row, label) => {
 export const insertMaterialLot = (row) => insertOnce('material_lots', row, 'Supabase Push Error (material_lots):');
 export const insertMaterialLedgerEntry = (row) => insertOnce('material_ledger', row, 'Supabase Push Error (material_ledger):');
 export const insertMaterialLotPrice = (row) => insertOnce('material_lot_prices', row, 'Supabase Push Error (material_lot_prices):');
+
+// --- 2단계: 사용 확정 기록 (supabase_material_ledger_phase2_migration.sql) ---
+
+// 함수·표가 아직 없는 DB (마이그레이션 전)
+const isMissingObject = (error) => ['PGRST202', 'PGRST205', '42P01', '42883'].includes(error?.code);
+
+/** 사용 확정 기록. 표가 아직 없으면 빈 목록 */
+export const fetchMaterialUsageConfirmations = async () => {
+  try {
+    return await fetchAllPages(() => supabase.from('material_usage_confirmations').select('*').order('created_at').order('id'));
+  } catch (e) {
+    if (isMissingObject(e)) return [];
+    throw e;
+  }
+};
+
+export const insertMaterialUsageConfirmation = (row) =>
+  insertOnce('material_usage_confirmations', row, 'Supabase Push Error (material_usage_confirmations):');
+
+/**
+ * 사용량이 확정된 생산계획 id (계획 삭제 차단). 함수가 아직 없으면 빈 Set.
+ * 그 밖의 실패(네트워크 등)는 던진다 — 확인하지 못했으면 삭제하지 않는다.
+ */
+export const fetchMaterialUsagePlanIds = async () => {
+  if (!supabase) throw new Error('Supabase client not initialized');
+  const { data, error } = await supabase.rpc('material_usage_plan_ids');
+  if (error) {
+    if (isMissingObject(error)) return new Set();
+    throw error;
+  }
+  return new Set((data || []).map(r => r.plan_id));
+};

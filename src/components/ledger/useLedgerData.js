@@ -2,14 +2,15 @@
 // 저장은 저장 대기열(outbox)을 거치고, 보내기 전·보내는 중인 항목은 서버 값 위에 덮어 보여 준다.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  fetchMaterialCatalog, fetchMaterialLots, fetchMaterialLedgerEntries, fetchMaterialLotPrices
+  fetchMaterialCatalog, fetchMaterialLots, fetchMaterialLedgerEntries, fetchMaterialLotPrices,
+  fetchMaterialUsageConfirmations
 } from '../../services/supabaseService';
 import { enqueueSave, getOutbox, subscribeOutbox } from '../../services/outbox';
 import {
-  mapCatalogRow, rowToLot, rowToEntry, rowToLotPrice, applyPendingLedger, LEDGER_OUTBOX_KINDS
+  mapCatalogRow, rowToLot, rowToEntry, rowToLotPrice, rowToConfirmation, applyPendingLedger, LEDGER_OUTBOX_KINDS
 } from '../../utils/materialLedger';
 
-const EMPTY = { catalog: [], lots: [], entries: [], prices: [] };
+const EMPTY = { catalog: [], lots: [], entries: [], prices: [], confirmations: [] };
 
 const newIdFor = (prefix) => () => {
   const rand = typeof crypto !== 'undefined' && crypto.randomUUID
@@ -35,18 +36,20 @@ export default function useLedgerData({ canSeePrices }) {
     const seq = ++loadSeq.current;
     setLoading(true);
     try {
-      const [catalog, lots, entries, prices] = await Promise.all([
+      const [catalog, lots, entries, prices, confirmations] = await Promise.all([
         fetchMaterialCatalog(),
         fetchMaterialLots(),
         fetchMaterialLedgerEntries(),
-        canSeePrices ? fetchMaterialLotPrices() : Promise.resolve([])
+        canSeePrices ? fetchMaterialLotPrices() : Promise.resolve([]),
+        fetchMaterialUsageConfirmations()
       ]);
       if (seq !== loadSeq.current) return;
       setServer({
         catalog: catalog.map(mapCatalogRow),
         lots: lots.map(rowToLot),
         entries: entries.map(rowToEntry),
-        prices: prices.map(rowToLotPrice)
+        prices: prices.map(rowToLotPrice),
+        confirmations: confirmations.map(rowToConfirmation)
       });
       // 서버에 들어갔거나 버려진(대기열에 없는) 항목은 더 덮어 보이지 않는다
       const pendingKeys = new Set(ledgerQueue().map(e => e.key));
@@ -86,11 +89,11 @@ export default function useLedgerData({ canSeePrices }) {
   }, [server, queue, local]);
 
   /**
-   * 로트·기록·단가를 저장 대기열에 넣는다. 순서: 로트 → 기록 → 단가 (외래 키).
-   * items: [{ kind: 'ledgerLot' | 'ledgerEntry' | 'ledgerLotPrice', payload }]
+   * 로트·기록·단가·사용 확정을 저장 대기열에 넣는다. 순서: 로트 → 기록 → 단가 → 사용 확정 (외래 키, 확정은 기록 뒤).
+   * items: [{ kind: 'ledgerLot' | 'ledgerEntry' | 'ledgerLotPrice' | 'ledgerUsageConfirmation', payload }]
    */
   const save = useCallback((items) => {
-    const order = { ledgerLot: 0, ledgerEntry: 1, ledgerLotPrice: 2 };
+    const order = { ledgerLot: 0, ledgerEntry: 1, ledgerLotPrice: 2, ledgerUsageConfirmation: 3 };
     const sorted = items.slice().sort((a, b) => order[a.kind] - order[b.kind]);
     const entries = sorted.map(({ kind, payload }) => ({ kind, key: payload.id, op: 'upsert', payload }));
     setLocal(prev => [...prev, ...entries]);

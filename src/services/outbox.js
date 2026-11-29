@@ -5,7 +5,7 @@
 import * as remote from './supabaseService';
 import { recordPushFailure } from './pushTracker';
 import { enqueue, removeIfUnchanged, markAttempt } from '../utils/outboxQueue';
-import { lotToRow, entryToRow, lotPriceToRow } from '../utils/materialLedger';
+import { lotToRow, entryToRow, lotPriceToRow, confirmationToRow } from '../utils/materialLedger';
 
 const STORAGE_KEY = 'wysh_outbox';
 // 온라인인데도 계속 실패하는 항목은 이 횟수 뒤 버린다 (한 항목 때문에 뒤의 저장이 모두 막히지 않도록).
@@ -22,7 +22,8 @@ const PUSHERS = {
   // 원료 수불부: 추가만 한다. 로트 → 기록·단가 순서로 넣어야 한다(외래 키). utils/materialLedger.js LEDGER_OUTBOX_KINDS
   ledgerLot: { upsert: (lot) => remote.insertMaterialLot(lotToRow(lot)) },
   ledgerEntry: { upsert: (entry) => remote.insertMaterialLedgerEntry(entryToRow(entry)) },
-  ledgerLotPrice: { upsert: (price) => remote.insertMaterialLotPrice(lotPriceToRow(price)) }
+  ledgerLotPrice: { upsert: (price) => remote.insertMaterialLotPrice(lotPriceToRow(price)) },
+  ledgerUsageConfirmation: { upsert: (c) => remote.insertMaterialUsageConfirmation(confirmationToRow(c)) }
 };
 
 const load = () => {
