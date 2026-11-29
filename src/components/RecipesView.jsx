@@ -12,6 +12,8 @@ import { computeProductUnitCost, FREE_MATERIAL_ID } from '../utils/costCalculato
 import { findUnlinkedIngredients, linkIngredients, missingLinkNames, isBaseRow } from '../utils/recipeLinks';
 
 const RecipesView = ({ 
+  initialSubTab = 'recipe',
+  onOpenLedger = null,
   selectedProduct, 
   setSelectedProduct, 
   onOpenProductModal, 
@@ -30,7 +32,7 @@ const RecipesView = ({
   const canSeeCost = can('recipes.cost');
   const isMobile = useIsMobile();
 
-  const [activeSubTab, setActiveSubTab] = useState('recipe'); // 'recipe' | 'material_costs'
+  const [activeSubTab, setActiveSubTab] = useState(() => (canSeeCost ? initialSubTab : 'recipe')); // 'recipe' | 'material_costs'
   const [showLinkModal, setShowLinkModal] = useState(false);
 
   // 이름으로만 연결된 레시피 원재료 (단가표를 볼 수 있을 때만 판단 가능)
@@ -501,6 +503,7 @@ const RecipesView = ({
           onAddMaterial={addMaterialCost}
           onUpdateMaterial={updateMaterialCost}
           onDeleteMaterial={deleteMaterialCost}
+          onOpenLedger={onOpenLedger}
         />
       ) : (
         <div className="recipe-split">

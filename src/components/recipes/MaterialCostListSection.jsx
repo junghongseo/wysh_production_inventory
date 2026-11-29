@@ -6,7 +6,8 @@ const MaterialCostListSection = ({
   materialCosts = [], 
   onAddMaterial, 
   onUpdateMaterial, 
-  onDeleteMaterial 
+  onDeleteMaterial,
+  onOpenLedger = null
 }) => {
   const [filterCategory, setFilterCategory] = useState('all'); // 'all' | 'raw' | 'packaging'
   const [searchQuery, setSearchQuery] = useState('');
@@ -144,6 +145,16 @@ const MaterialCostListSection = ({
           </div>
 
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            {onOpenLedger && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={onOpenLedger}
+                style={{ height: '40px', padding: '0 16px', borderRadius: '10px', fontWeight: 600, fontSize: '0.86rem' }}
+              >
+                원료 수불부 열기
+              </button>
+            )}
             <button
               type="button"
               className="btn-secondary"

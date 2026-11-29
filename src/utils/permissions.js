@@ -65,6 +65,7 @@ export const TAB_PERMISSIONS = {
   'reports-view': 'menu.reports',
   'order-view': 'menu.orders',
   'recipes-view': 'menu.recipes',
+  'ledger-view': 'menu.ledger',
   'team-view': ADMIN_ONLY
 };
 

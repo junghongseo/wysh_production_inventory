@@ -129,6 +129,22 @@ const Navbar = ({ activeTab, setActiveTab, onOpenAppSettings, appSettingsModalOp
           <span className="nav-label-short">레시피</span>
         </button>
       )}
+      {showTab('ledger-view') && (
+        <button
+          className={`nav-tab ${activeTab === 'ledger-view' ? 'active' : ''}`}
+          id="tab-ledger"
+          onClick={() => setActiveTab('ledger-view')}
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+            <line x1="8" y1="7" x2="16" y2="7"></line>
+            <line x1="8" y1="11" x2="14" y2="11"></line>
+          </svg>
+          <span className="nav-label">원료 수불부</span>
+          <span className="nav-label-short">수불부</span>
+        </button>
+      )}
       {isAdmin && (
         <button
           className={`nav-tab nav-tab-admin ${activeTab === 'team-view' ? 'active' : ''}`}
