@@ -1,6 +1,6 @@
 // 원료 수불부 순수 함수. docs/material-ledger-design.md 참고.
 // 수량은 기본 단위(g, ml, 개)로 저장한다.
-import { computeStandardYogurtRecipe } from './recipeCalculator.js';
+import { computeStandardYogurtRecipe, computeSubIngredientRecipe } from './recipeCalculator.js';
 import { findBaseIngredient } from './baseYogurt.js';
 
 // 단위 계열. SQL public.material_unit_family() 와 같은 규칙.
@@ -900,6 +900,86 @@ export const suggestFermentationUsage = (plan, products = [], catalog = []) => {
     });
   });
   return collectUsage(rows, catalog);
+};
+
+/**
+ * 병입 리포트의 품목별 실제 병입 수량. 빠지는 병(차감)도 부자재는 썼으므로 병입 수량(count)을 쓴다.
+ * 2종 동시 병입은 item1·item2, 단일 품목은 details.count (제품은 details.productId → 계획 첫 품목).
+ * @returns {{ productId: string, count: number }[]}
+ */
+export const bottledCounts = (plan, report) => {
+  const d = report?.details || {};
+  const list = d.isMultiItem
+    ? [d.item1, d.item2].filter(Boolean).map(it => ({ productId: it.productId, count: it.count }))
+    : [{ productId: d.productId || plan?.items?.[0]?.productId || plan?.productId, count: d.count }];
+  return list
+    .map(x => ({ productId: x.productId || null, count: Math.max(0, Number(x.count) || 0) }))
+    .filter(x => x.productId);
+};
+
+/**
+ * 병입 리포트의 제품 부자재 제안값 = 실제 병입 수량 × 제품 1개의 부자재 구성(packaging).
+ * 2종 동시 병입은 품목별로 계산해 같은 부자재끼리 합산한다. 부자재 구성은 개수 기준이라 개 단위 부자재만 제안한다.
+ * 빠지는 줄은 따로 알려 준다: 단가표에 없는 부자재(unlinked), 관리 제외(excluded),
+ * 개 단위가 아닌 부자재(otherUnit), 부자재 구성이 없는 제품(unconfigured).
+ * @returns {{ lines, skipped: { unlinked, excluded, countUnit, otherUnit, unconfigured } } | null}
+ *   반제품 계획, 병입 리포트가 아님, 병입 제품을 찾지 못함 → null
+ */
+export const suggestBottlingUsage = (plan, report, products = [], catalog = []) => {
+  if (!plan || plan.planType === 'sub_ingredient' || !report || report.type !== 'bottling') return null;
+  const counts = bottledCounts(plan, report);
+  if (counts.length === 0) return null;
+  const items = counts.map(c => ({ ...c, product: products.find(p => p.id === c.productId) || null }));
+  if (items.some(it => !it.product)) return null;
+
+  const byId = new Map(catalog.map(m => [m.id, m]));
+  const lines = new Map();
+  const skipped = { unlinked: [], excluded: [], countUnit: [], otherUnit: [], unconfigured: [] };
+  const note = (list, name) => { if (name && !list.includes(name)) list.push(name); };
+  items.forEach(({ product, count }) => {
+    const packaging = Array.isArray(product.packaging) ? product.packaging : [];
+    if (packaging.length === 0) { note(skipped.unconfigured, product.name || product.id); return; }
+    packaging.forEach(item => {
+      const material = item?.materialId ? byId.get(item.materialId) : null;
+      if (!material) { note(skipped.unlinked, '단가표에 없는 부자재'); return; }
+      if (material.ledgerExcluded) { note(skipped.excluded, material.name); return; }
+      if (unitFamily(material.unit) !== 'count') { note(skipped.otherUnit, material.name); return; }
+      const prev = lines.get(material.id);
+      const raw = (prev ? prev.raw : 0) + (Number(item.qty) || 0) * count;
+      lines.set(material.id, { materialId: material.id, name: material.name, unit: material.unit, raw });
+    });
+  });
+  return {
+    lines: [...lines.values()]
+      .map(({ raw, ...l }) => ({ ...l, suggested: roundSuggest(raw) }))
+      .filter(l => l.suggested > 0),
+    skipped
+  };
+};
+
+/**
+ * 반제품 계획의 원료 제안값 = 반제품 배합 계산값(computeSubIngredientRecipe 의 계획 총량분).
+ * 반제품 레시피 안의 반제품 줄·무상 줄·관리 제외·개 단위는 발효와 같은 규칙으로 뺀다.
+ * @returns {{ lines, skipped } | null} 반제품 계획이 아니거나 반제품을 찾지 못하면 null
+ */
+export const suggestSemiUsage = (plan, products = [], catalog = []) => {
+  if (!plan || plan.planType !== 'sub_ingredient') return null;
+  const recipe = computeSubIngredientRecipe(plan, products);
+  if (!recipe?.subProduct) return null;
+  const totalG = Number(recipe.totalSubWeightG) || 0;
+  const rows = (recipe.subProduct.ingredients || []).map(ing => ({ ing, grams: totalG * ((Number(ing.ratio) || 0) / 100) }));
+  return collectUsage(rows, catalog);
+};
+
+/**
+ * 출처별 제안값 (앱과 서버 함수가 함께 쓰는 입구).
+ * source: 'fermentation' | 'bottling' | 'semi', report 는 병입에만 쓴다.
+ */
+export const suggestUsageFor = (source, { plan, report = null, products = [], catalog = [] }) => {
+  if (source === 'fermentation') return suggestFermentationUsage(plan, products, catalog);
+  if (source === 'bottling') return suggestBottlingUsage(plan, report, products, catalog);
+  if (source === 'semi') return suggestSemiUsage(plan, products, catalog);
+  throw new Error(`지원하지 않는 출처: ${source}`);
 };
 
 /** 로트 정렬: 유통기한 빠른 순 → 입고일 → 로트번호 */

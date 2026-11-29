@@ -1,5 +1,5 @@
-import { suggestUsageFromRows } from './usageSuggestion.js';
-import { suggestFermentationUsage } from './materialLedger.js';
+import { suggestUsageFromRows, SERVER_SUGGEST_SOURCES, REPORT_TYPE_OF_SOURCE, RECIPE_COLUMNS_OF_SOURCE, semiPlanReady, kstDateString } from './usageSuggestion.js';
+import { suggestFermentationUsage, suggestBottlingUsage } from './materialLedger.js';
 import { mapRemoteProduct, mapRemotePlan } from './remoteMapping.js';
 
 let totalPassed = 0;
@@ -59,6 +59,48 @@ assert(suggestUsageFromRows({ source: 'fermentation', planRow: null, productRows
 let threw = false;
 try { suggestUsageFromRows({ source: 'shipping', planRow, productRows, recipeRows, catalogRows }); } catch { threw = true; }
 assert(threw, '지원하지 않는 출처는 거부');
+
+console.log('\n[suggestUsageFromRows · 병입]');
+// 서버는 병입에 product_recipes 의 packaging 열만 읽는다 (RECIPE_COLUMNS_OF_SOURCE)
+assert(RECIPE_COLUMNS_OF_SOURCE.bottling === 'product_id, packaging' && !/memo/.test(Object.values(RECIPE_COLUMNS_OF_SOURCE).join()), '출처별로 필요한 열만, 메모는 읽지 않음');
+const packRows = [
+  { product_id: 'base', packaging: [{ materialId: 'm-bottle', qty: 1 }, { materialId: 'm-cap', qty: 1 }] },
+  { product_id: 'fl', packaging: [{ materialId: 'm-bottle', qty: 1 }, { materialId: 'm-cap', qty: 2 }] }
+];
+const packCatalog = [...catalogRows, { id: 'm-bottle', name: '병', unit: '개', category: 'packaging' }, { id: 'm-cap', name: '뚜껑', unit: '개', category: 'packaging' }];
+const reportRow = { id: 'rep1', plan_id: 'plan1', type: 'bottling', details: { isMultiItem: true, item1: { productId: 'base', count: 12 }, item2: { productId: 'fl', count: 8 } } };
+const bt = suggestUsageFromRows({ source: 'bottling', planRow, reportRow, productRows, recipeRows: packRows, catalogRows: packCatalog });
+assert(bt.lines.find(l => l.materialId === 'm-bottle').suggested === 20 && bt.lines.find(l => l.materialId === 'm-cap').suggested === 28, 'DB 행으로 병입 부자재 합산 (12×1+8×1, 12×1+8×2)');
+const btApp = suggestBottlingUsage(mapRemotePlan(planRow), { type: 'bottling', details: reportRow.details },
+  productRows.map(p => mapRemoteProduct(p, packRows.find(r => r.product_id === p.id), { canReadRecipes: true })), packCatalog.map(r => ({ ...r })));
+assert(JSON.stringify(btApp.lines) === JSON.stringify(bt.lines), '서버 병입 계산 = 앱 계산');
+assert(!/ratio|memo|packaging|ingredients|price|qty/i.test(JSON.stringify(bt)), '병입 응답에 부자재 구성 원본(qty)·단가 없음');
+assert(Object.keys(bt.skipped).sort().join() === 'countUnit,excluded,otherUnit,unconfigured,unlinked', '빠진 목록 키는 정해진 것만');
+assert(suggestUsageFromRows({ source: 'bottling', planRow, reportRow: { ...reportRow, type: 'fermentation' }, productRows, recipeRows: packRows, catalogRows: packCatalog }) === null, '병입 리포트가 아니면 null');
+
+console.log('\n[suggestUsageFromRows · 반제품]');
+const semiProductRows = [
+  { id: 'yog', name: '딸기요거트', weight: 200, category: 'flavor', is_flavor: true },
+  { id: 'jam', name: '딸기잼', category: 'sub_ingredient', is_sub_ingredient: true }
+];
+const semiRecipeRows = [
+  { product_id: 'yog', ingredients: [{ name: '딸기잼', ratio: 20, subProductId: 'jam' }] },
+  { product_id: 'jam', ingredients: [{ name: '딸기', ratio: 60, materialId: 'm-straw' }, { name: '설탕', ratio: 40, materialId: 'm-sugar' }] }
+];
+const semiCatalog = [{ id: 'm-straw', name: '딸기', unit: 'kg', category: 'raw' }, { id: 'm-sugar', name: '설탕', unit: 'kg', category: 'raw' }];
+const semiPlanRow = { id: 'sp1', name: '딸기잼 생산', plan_type: 'sub_ingredient', sub_product_id: 'jam', target_yogurt_product_id: 'yog', target_yogurt_qty: 100, start_date: '2026-12-01' };
+const sm = suggestUsageFromRows({ source: 'semi', planRow: semiPlanRow, productRows: semiProductRows, recipeRows: semiRecipeRows, catalogRows: semiCatalog });
+assert(sm.lines.find(l => l.materialId === 'm-straw').suggested === 2400 && sm.lines.find(l => l.materialId === 'm-sugar').suggested === 1600, 'DB 행으로 반제품 배합 계산 (200 g × 20% × 100개)');
+assert(!/ratio|memo|ingredients/i.test(JSON.stringify(sm)), '반제품 응답에 비율 없음');
+assert(suggestUsageFromRows({ source: 'semi', planRow, productRows, recipeRows, catalogRows }) === null, '요거트 계획은 반제품 계산 안 함');
+
+console.log('\n[semiPlanReady · kstDateString]');
+assert(semiPlanReady(semiPlanRow, '2026-12-01') && semiPlanReady(semiPlanRow, '2026-12-05'), '생산 시작일 당일·이후는 계산');
+assert(!semiPlanReady(semiPlanRow, '2026-11-30'), '생산 시작일 전은 계산 안 함');
+assert(!semiPlanReady(planRow, '2026-12-05') && !semiPlanReady({ ...semiPlanRow, start_date: null }, '2026-12-05') && !semiPlanReady(null, '2026-12-05'), '반제품 계획이 아니거나 시작일 없음');
+assert(kstDateString(new Date('2026-11-29T15:30:00Z')) === '2026-11-30' && kstDateString(new Date('2026-11-29T14:59:00Z')) === '2026-11-29', '한국 시간 기준 날짜');
+assert(REPORT_TYPE_OF_SOURCE.semi === null && REPORT_TYPE_OF_SOURCE.bottling === 'bottling', '반제품은 리포트 없음');
+assert(SERVER_SUGGEST_SOURCES.join() === 'fermentation,bottling,semi', '서버 출처 3가지');
 
 console.log('\n[mapRemotePlan · mapRemoteProduct]');
 const single = mapRemotePlan({ id: 'p2', product_id: 'base', total_qty: 5, bottling_date: '2026-12-03' });

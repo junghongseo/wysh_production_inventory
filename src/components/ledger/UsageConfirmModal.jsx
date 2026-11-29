@@ -13,8 +13,28 @@ import {
 import useLedgerData, { newLedgerId } from './useLedgerData';
 import { Field, ErrorList, SaveReview, Badge, chipStyle, hintStyle, tableWrapStyle, tableStyle, thStyle, tdStyle, numStyle } from './ledgerUi';
 
-// 반제품 계획이거나 계획의 제품·배합을 찾지 못해 발효 원료를 계산할 수 없을 때
-const NOT_COMPUTABLE_MESSAGE = '이 계획은 발효 원료 사용량을 계산할 수 없습니다 (반제품 계획이거나 계획의 제품·배합을 찾지 못함). 생산계획을 확인하세요.';
+// 출처별 안내 문구
+// - notComputable: 계획 종류가 맞지 않거나 계획의 제품·배합을 찾지 못해 계산할 수 없을 때
+// - empty: 계산은 됐지만 수불부로 관리하는 원료가 하나도 없을 때
+// - later: 건너뛴 뒤 나중에 확정하는 곳
+const SOURCE_TEXT = {
+  fermentation: {
+    notComputable: '이 계획은 발효 원료 사용량을 계산할 수 없습니다 (반제품 계획이거나 계획의 제품·배합을 찾지 못함). 생산계획을 확인하세요.',
+    empty: '이 계획의 레시피에서 수불부로 관리하는 원료를 찾지 못했습니다.',
+    later: '리포트는 저장되었습니다. 다시 불러오거나, 건너뛰고 나중에 리포트 이력의 "원료 사용" 버튼으로 확정하세요.'
+  },
+  bottling: {
+    notComputable: '이 리포트로 병입 부자재 사용량을 계산할 수 없습니다 (반제품 계획이거나 병입 제품을 찾지 못함). 생산계획과 리포트를 확인하세요.',
+    empty: '병입 수량과 제품 부자재 구성에서 수불부로 관리하는 부자재를 찾지 못했습니다.',
+    later: '리포트는 저장되었습니다. 다시 불러오거나, 건너뛰고 나중에 리포트 이력의 "원료 사용" 버튼으로 확정하세요.'
+  },
+  semi: {
+    notComputable: '이 계획은 반제품 원료 사용량을 계산할 수 없습니다 (반제품을 찾지 못함). 생산계획을 확인하세요.',
+    empty: '이 반제품의 레시피에서 수불부로 관리하는 원료를 찾지 못했습니다.',
+    later: '다시 불러오거나, 건너뛰고 나중에 캘린더 반제품 계획의 "생산 완료 · 원료 사용 확정" 버튼으로 확정하세요.'
+  }
+};
+const NOT_STARTED_MESSAGE = '생산 시작일 전인 반제품 계획은 아직 확정할 수 없습니다.';
 
 const STATUS_OPTIONS = [
   { value: USAGE_LINE_STATUS.used, label: '썼음' },
@@ -26,18 +46,19 @@ const initialLine = (l) => ({ status: USAGE_LINE_STATUS.used, qty: String(l.sugg
 /**
  * props
  * - plan: 생산계획, source: 'fermentation' | 'bottling' | 'semi', sourceId: 리포트 id (반제품은 null)
- * - suggest(catalog): { lines: [{ materialId, name, unit, suggested }], skipped: { unlinked, excluded, countUnit } } | null
+ * - defaultDate: 사용 일자 기본값 (없으면 계획의 생산 시작일). 병입은 병입일.
+ * - suggest(catalog): { lines: [{ materialId, name, unit, suggested }], skipped: { unlinked, excluded, countUnit, otherUnit?, unconfigured? } } | null
  *   배합 데이터가 있는 사람은 앱에서 계산한다.
  * - fetchSuggestion(): Promise<{ data?, error?, code? }> — suggest 가 없을 때 서버(Edge Function)에서 같은 모양의 제안값을 받는다.
  *   배합 보기 권한이 없는 수불부 권한자용 (설계 문서 7장). 실패해도 리포트 제출은 이미 끝났고, 건너뛰고 나중에 확정할 수 있다.
  * - title: 화면 제목 (예: "발효 리포트 · 원료 사용 확정"), planLabel: 계획 이름
  */
-export default function UsageConfirmModal({ isOpen, onClose, plan, planLabel, source, sourceId = null, suggest, fetchSuggestion, title }) {
+export default function UsageConfirmModal({ isOpen, onClose, plan, planLabel, source, sourceId = null, defaultDate, suggest, fetchSuggestion, title }) {
   if (!isOpen || !plan) return null;
-  return <UsageConfirmBody onClose={onClose} plan={plan} planLabel={planLabel} source={source} sourceId={sourceId} suggest={suggest} fetchSuggestion={fetchSuggestion} title={title} />;
+  return <UsageConfirmBody onClose={onClose} plan={plan} planLabel={planLabel} source={source} sourceId={sourceId} defaultDate={defaultDate} suggest={suggest} fetchSuggestion={fetchSuggestion} title={title} />;
 }
 
-function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest, fetchSuggestion, title }) {
+function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultDate, suggest, fetchSuggestion, title }) {
   const { can, user } = useAuth();
   const { materialCosts } = useWysh();
   const canSeePrices = can('recipes.cost');
@@ -77,7 +98,7 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
   }, [suggestion, status, catalogById]);
 
   const [date, setDate] = useState(() => {
-    const d = plan.startDate || today;
+    const d = defaultDate || plan.startDate || today;
     return d > today ? today : d;
   });
   const [lineState, setLineState] = useState({});
@@ -160,7 +181,14 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
   }) : [];
 
   const sourceLabel = USAGE_SOURCE_LABELS[source] || source;
-  const skipped = suggestion?.skipped || { unlinked: [], excluded: [], countUnit: [] };
+  const text = SOURCE_TEXT[source] || SOURCE_TEXT.fermentation;
+  const skippedRaw = suggestion?.skipped || {};
+  const skipped = {
+    unlinked: skippedRaw.unlinked || [], countUnit: skippedRaw.countUnit || [],
+    otherUnit: skippedRaw.otherUnit || [], unconfigured: skippedRaw.unconfigured || []
+  };
+  const hasSkipped = Object.values(skipped).some(list => list.length > 0);
+  const dateHint = source === 'bottling' ? '기본값은 병입일입니다.' : '기본값은 생산 시작일입니다.';
 
   const body = () => {
     if (loading && serverCatalog.length === 0) return <div style={hintStyle}>수불부를 불러오는 중…</div>;
@@ -195,24 +223,33 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
     if (!suggest && remote.error) {
       return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <ErrorList errors={[remote.code === 'not_computable' ? NOT_COMPUTABLE_MESSAGE : `원료 사용 제안값을 받지 못했습니다: ${remote.error}`]} />
-          <div style={hintStyle}>리포트는 저장되었습니다. 다시 불러오거나, 건너뛰고 나중에 리포트 이력의 "원료 사용" 버튼으로 확정하세요.</div>
+          <ErrorList errors={[
+            remote.code === 'not_computable' ? text.notComputable
+              : remote.code === 'not_started' ? NOT_STARTED_MESSAGE
+                : `원료 사용 제안값을 받지 못했습니다: ${remote.error}`
+          ]} />
+          <div style={hintStyle}>{text.later}</div>
           <div><button type="button" className="btn-secondary" onClick={remote.retry}>다시 불러오기</button></div>
         </div>
       );
     }
     if (suggest && catalog.length > 0 && !suggestion) {
-      return <div style={hintStyle}>{NOT_COMPUTABLE_MESSAGE}</div>;
+      return <div style={hintStyle}>{text.notComputable}</div>;
     }
     if (targetLines.length === 0) {
-      return <div style={hintStyle}>이 계획의 레시피에서 수불부로 관리하는 원료를 찾지 못했습니다.</div>;
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={hintStyle}>{text.empty}</div>
+          {hasSkipped && <SkippedNotes skipped={skipped} />}
+        </div>
+      );
     }
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {status.state === 'partial' && (
           <div style={hintStyle}><Badge tone="warn">일부 미확정</Badge> 지난번에 로트가 없어 남은 원료만 보입니다.</div>
         )}
-        <Field label="사용 일자" required hint={`기본값은 생산 시작일입니다. 수불부 시작일(${startDate}) 이전으로는 넣을 수 없습니다.`} style={{ maxWidth: '220px' }}>
+        <Field label="사용 일자" required hint={`${dateHint} 수불부 시작일(${startDate}) 이전으로는 넣을 수 없습니다.`} style={{ maxWidth: '220px' }}>
           <input type="date" className="form-control" value={date} max={today} min={startDate} onChange={(e) => { setDate(e.target.value); touch(); }} />
         </Field>
         <div style={tableWrapStyle}>
@@ -335,12 +372,7 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
             </tbody>
           </table>
         </div>
-        {(skipped.unlinked.length > 0 || skipped.countUnit.length > 0) && (
-          <div style={hintStyle}>
-            {skipped.unlinked.length > 0 && <div>단가표에 연결되지 않아 제안에서 뺀 원재료: {skipped.unlinked.join(', ')} (제품 및 레시피 설정에서 연결하세요)</div>}
-            {skipped.countUnit.length > 0 && <div>개 단위라 레시피(g)로 계산할 수 없어 뺀 원료: {skipped.countUnit.join(', ')}</div>}
-          </div>
-        )}
+        {hasSkipped && <SkippedNotes skipped={skipped} />}
         <ErrorList errors={errors} />
         {review ? (
           <SaveReview title={`${sourceLabel} 원료 사용 확정`} lines={reviewLines} onConfirm={handleConfirm} onCancel={() => setReview(null)} confirmLabel="사용량 확정" />
@@ -368,6 +400,18 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
           <button type="button" className="btn-secondary" onClick={onClose}>{finished ? '닫기' : '건너뛰기 (미확정으로 두기)'}</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** 제안에서 뺀 원료·제품 안내 (관리 제외 원료는 일부러 빼는 것이라 알리지 않는다) */
+function SkippedNotes({ skipped }) {
+  return (
+    <div style={hintStyle}>
+      {skipped.unlinked.length > 0 && <div>단가표에 연결되지 않아 제안에서 뺀 원료: {skipped.unlinked.join(', ')} (제품 및 레시피 설정에서 연결하세요)</div>}
+      {skipped.countUnit.length > 0 && <div>개 단위라 레시피(g)로 계산할 수 없어 뺀 원료: {skipped.countUnit.join(', ')}</div>}
+      {skipped.otherUnit.length > 0 && <div>개 단위가 아니라 병입 수량으로 계산할 수 없어 뺀 부자재: {skipped.otherUnit.join(', ')}</div>}
+      {skipped.unconfigured.length > 0 && <div>부자재 구성이 없어 계산하지 못한 제품: {skipped.unconfigured.join(', ')} (제품 및 레시피 설정의 부자재 구성에서 정하세요)</div>}
     </div>
   );
 }
