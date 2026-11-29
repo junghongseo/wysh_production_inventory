@@ -1,4 +1,4 @@
-// 재고 현황: 원료별 잔량과 로트(잔량·유통기한). 원가 권한자는 로트의 입고 단가를 보고 "단가 미입력"을 채운다.
+// 재고 현황: 원료별 잔량과 로트(잔량·소비기한). 원가 권한자는 로트의 입고 단가를 보고 "단가 미입력"을 채운다.
 import React, { useMemo, useState } from 'react';
 import { materialSummaries, summarizeLots, formatQty, priceDiffers } from '../../utils/materialLedger';
 import { Badge, chipStyle, cardStyle, tableWrapStyle, tableStyle, thStyle, tdStyle, numStyle, hintStyle, formatWon } from './ledgerUi';
@@ -125,7 +125,7 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
               <th style={thStyle}>원료</th>
               <th style={{ ...thStyle, textAlign: 'right' }}>잔량</th>
               <th style={{ ...thStyle, textAlign: 'right' }}>남은 로트</th>
-              <th style={thStyle}>가장 빠른 유통기한</th>
+              <th style={thStyle}>가장 빠른 소비기한</th>
             </tr>
           </thead>
           <tbody>
@@ -179,7 +179,7 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
                                   <th style={thStyle}>로트번호</th>
                                   <th style={thStyle}>구분</th>
                                   <th style={thStyle}>입고일</th>
-                                  <th style={thStyle}>유통기한</th>
+                                  <th style={thStyle}>소비기한</th>
                                   <th style={{ ...thStyle, textAlign: 'right' }}>입고량</th>
                                   <th style={{ ...thStyle, textAlign: 'right' }}>잔량</th>
                                   <th style={thStyle}>공급처</th>

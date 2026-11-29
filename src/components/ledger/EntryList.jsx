@@ -165,7 +165,7 @@ export default function EntryList({ catalog, materials, lots, entries, profilesB
               <th style={{ ...thStyle, textAlign: 'right' }}>수량</th>
               <th style={{ ...thStyle, textAlign: 'right' }}>잔량</th>
               <th style={thStyle}>로트</th>
-              <th style={thStyle}>유통기한</th>
+              <th style={thStyle}>소비기한</th>
               <th style={thStyle}>확인자·작성자</th>
               <th style={thStyle}>사유</th>
               {canAdjust && <th style={thStyle} aria-label="정정"></th>}

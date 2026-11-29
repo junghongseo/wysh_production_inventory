@@ -224,7 +224,7 @@ export const latestLotPrices = (prices = []) => {
 };
 
 /**
- * 로트 목록 + 잔량 + 최근 단가. 유통기한이 빠른 순, 같으면 입고일·로트번호 순.
+ * 로트 목록 + 잔량 + 최근 단가. 소비기한이 빠른 순, 같으면 입고일·로트번호 순.
  * @returns {{...lot, balance:number, price:object|null}[]}
  */
 export const summarizeLots = (lots = [], entries = [], prices = []) => {
@@ -237,7 +237,7 @@ export const summarizeLots = (lots = [], entries = [], prices = []) => {
       || (a.lotNo || '').localeCompare(b.lotNo || ''));
 };
 
-/** 원료별 현황: 잔량, 남은 정상 로트 수, 그중 가장 빠른 유통기한, 로트가 있는지 */
+/** 원료별 현황: 잔량, 남은 정상 로트 수, 그중 가장 빠른 소비기한, 로트가 있는지 */
 export const materialSummaries = (materials = [], lots = [], entries = []) => {
   const byMaterial = materialBalances(entries);
   const byLot = lotBalances(entries);
@@ -364,8 +364,8 @@ export const validateReceipt = (form, material, { startDate = null, today = '' }
     if (today && form.receivedDate > today) errors.push('입고일은 오늘 이후로 입력할 수 없습니다.');
   }
   errors.push(...quantityErrors(form.qty, form.qtyMode, material));
-  if (!form.expiryDate) errors.push('유통기한을 입력하세요.');
-  else if (form.receivedDate && form.expiryDate < form.receivedDate) errors.push('유통기한이 입고일보다 빠릅니다.');
+  if (!form.expiryDate) errors.push('소비기한을 입력하세요.');
+  else if (form.receivedDate && form.expiryDate < form.receivedDate) errors.push('소비기한이 입고일보다 빠릅니다.');
   if (form.manufacturedDate && form.receivedDate && form.manufacturedDate > form.receivedDate) {
     errors.push('제조일자가 입고일보다 늦습니다.');
   }
@@ -448,7 +448,7 @@ export const validateOpening = (rows = [], material, { startDate, entries = [], 
   if (rows.length === 0) errors.push('로트를 한 줄 이상 입력하세요.');
   rows.forEach((r, i) => {
     const label = `${i + 1}번 줄: `;
-    if (!r.expiryDate) errors.push(`${label}유통기한을 입력하세요.`);
+    if (!r.expiryDate) errors.push(`${label}소비기한을 입력하세요.`);
     errors.push(...quantityErrors(r.qty, r.qtyMode, material, label));
     if (r.manufacturedDate && startDate && r.manufacturedDate > startDate) errors.push(`${label}제조일자가 시작일보다 늦습니다.`);
   });
@@ -734,7 +734,7 @@ export const stocktakeReminder = (entries = [], today = '', intervalDays = STOCK
 // --- 알림 -----------------------------------------------------------------------
 
 /**
- * 안전 재고 미만 원료, 유통기한 임박(지남 포함) 로트, 잔량이 음수인 "실사 필요" 로트.
+ * 안전 재고 미만 원료, 소비기한 임박(지남 포함) 로트, 잔량이 음수인 "실사 필요" 로트.
  * materials: 수불부 원료(관리 제외·사용 중지를 뺀 목록). 로트가 하나도 없는 원료는 안전 재고 알림에서 뺀다.
  */
 export const ledgerAlerts = (materials = [], lots = [], entries = [], today = '') => {
@@ -824,7 +824,7 @@ export const monthlyLedger = (material, lots = [], entries = [], month = '', nam
   return { material, month, ...range, carried, closing: balance, totalIn, totalOut, rows };
 };
 
-export const MONTHLY_LEDGER_HEADER = ['일자', '구분', '수량', '잔량', '로트', '유통기한', '확인자', '비고'];
+export const MONTHLY_LEDGER_HEADER = ['일자', '구분', '수량', '잔량', '로트', '소비기한', '확인자', '비고'];
 
 /** 월간 수불부 비고 칸: 정정됨 표시 + 사유 */
 export const monthlyRowNote = (r) => [r.corrected ? '정정됨' : '', r.reason].filter(Boolean).join(' · ');
@@ -992,13 +992,13 @@ export const suggestUsageFor = (source, { plan, report = null, products = [], ca
   throw new Error(`지원하지 않는 출처: ${source}`);
 };
 
-/** 로트 정렬: 유통기한 빠른 순 → 입고일 → 로트번호 */
+/** 로트 정렬: 소비기한 빠른 순 → 입고일 → 로트번호 */
 const compareLotsFefo = (a, b) => (a.expiryDate || '').localeCompare(b.expiryDate || '')
   || (a.receivedDate || '').localeCompare(b.receivedDate || '')
   || (a.lotNo || '').localeCompare(b.lotNo || '');
 
 /**
- * 그날 쓸 수 있는 로트: 정상 로트이고 그날까지 입고된 것. 유통기한 빠른 순.
+ * 그날 쓸 수 있는 로트: 정상 로트이고 그날까지 입고된 것. 소비기한 빠른 순.
  * available = min(그날까지 잔량, 지금 잔량) — 그날 뒤에 쓴 양까지 다시 쓰지 않도록.
  */
 export const usableLots = (materialId, lots = [], entries = [], date = '') => {
@@ -1011,7 +1011,7 @@ export const usableLots = (materialId, lots = [], entries = [], date = '') => {
 };
 
 /**
- * 사용량을 로트에 자동 배정한다 (유통기한 빠른 순). 장부보다 많으면 막지 않고 남는 양을 마지막 로트에 얹는다.
+ * 사용량을 로트에 자동 배정한다 (소비기한 빠른 순). 장부보다 많으면 막지 않고 남는 양을 마지막 로트에 얹는다.
  * usable: usableLots() 결과
  * @returns {{ allocations: {lotId, qty}[], overdraw: number, noLot: boolean }}
  */
@@ -1029,7 +1029,7 @@ export const allocateLots = (qty, usable = []) => {
   });
   const overdraw = left > 0 ? left : 0;
   if (overdraw > 0) {
-    // 잔량을 쓴 마지막 로트(하나도 없으면 유통기한이 가장 늦은 로트)에 초과분을 얹는다
+    // 잔량을 쓴 마지막 로트(하나도 없으면 소비기한이 가장 늦은 로트)에 초과분을 얹는다
     if (allocations.length > 0) {
       const last = allocations[allocations.length - 1];
       last.qty = roundQty(last.qty + overdraw);

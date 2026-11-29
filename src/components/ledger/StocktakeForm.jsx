@@ -125,7 +125,7 @@ export default function StocktakeForm({ materials, lots, entries, startDate, rem
             <tr>
               <th style={thStyle}>원료</th>
               <th style={thStyle}>로트</th>
-              <th style={thStyle}>유통기한</th>
+              <th style={thStyle}>소비기한</th>
               <th style={{ ...thStyle, textAlign: 'right' }}>장부 잔량</th>
               <th style={thStyle}>실사 수량</th>
               <th style={{ ...thStyle, textAlign: 'right' }}>차이</th>

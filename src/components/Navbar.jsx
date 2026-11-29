@@ -167,7 +167,7 @@ const Navbar = ({ activeTab, setActiveTab, onOpenAppSettings, appSettingsModalOp
             </span>
           )}
           {ledgerAlertCount > 0 && (
-            <span className="nav-badge" title="안전 재고 미만 원료 + 유통기한 임박 로트 + 실사 필요 로트" style={{
+            <span className="nav-badge" title="안전 재고 미만 원료 + 소비기한 임박 로트 + 실사 필요 로트" style={{
               backgroundColor: '#f59e0b',
               color: '#ffffff',
               fontSize: '0.7rem',

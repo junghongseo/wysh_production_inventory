@@ -274,7 +274,7 @@ assert(suggestShippingUsage(null).lines.length === 0, '출고표가 없으면 �
   assert(same(corr.map(e => e.correctsId).sort(), ['u1', 'u2', 'u4']), '재저장 정정: 바뀐 포장재의 살아 있는 사용 기록을 모두 취소');
   assert(corr.every(e => e.reason === RESAVE_REASON && e.planId === planId && e.source === 'shipping'), '재저장 정정: 사유 "출고표 재저장"');
   assert(corr.find(e => e.correctsId === 'u1').quantity === 3 && corr.find(e => e.correctsId === 'u1').lotId === 'L1', '재저장 정정: 같은 로트에서 수량을 정확히 취소');
-  assert(same(uses.map(e => [e.lotId, e.quantity]), [['L1', -3], ['L2', -2]]), '재저장 새 기록: 취소분을 되돌린 잔량으로 유통기한 빠른 순 배정');
+  assert(same(uses.map(e => [e.lotId, e.quantity]), [['L1', -3], ['L2', -2]]), '재저장 새 기록: 취소분을 되돌린 잔량으로 소비기한 빠른 순 배정');
   assert(uses.every(e => e.entryDate === '2026-12-01' && e.reason === RESAVE_REASON && e.sourceId === '2026-12-01'), '재저장 새 기록: 일자·사유·출처 id');
   const bal = lotBalances([...entries, ...built.entries]);
   assert(bal.get('L1') === 0 && bal.get('L2') === 6 && bal.get('P1') === 20, '재저장 뒤 잔량 = 새 수량만 쓴 것과 같음 (다른 날짜 기록은 그대로)');
