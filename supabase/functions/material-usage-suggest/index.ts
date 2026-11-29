@@ -9,8 +9,9 @@
 // - 호출자 토큰으로 has_permission('menu.ledger') 를 확인한다.
 // - 계획·리포트·제품·원료 목록(material_catalog)은 호출자 토큰으로 읽는다(그 사람이 볼 수 있는 것만).
 // - 서비스 키로는 product_recipes 의 product_id, ingredients 만 읽는다.
-// - 계획 내용은 클라이언트에서 받지 않는다(꾸민 계획으로 비율을 알아내지 못하게). 그 계획의 발효 리포트가
-//   실제로 있을 때만 계산한다.
+// - 계획 내용은 클라이언트에서 받지 않는다(꾸민 계획으로 비율을 알아내지 못하게). 요청은 DB 에 있는 계획과
+//   그 계획의 발효 리포트로만 한다. 리포트 권한이 있으면 어느 계획에든 리포트를 쓸 수 있으므로, 이 검사는
+//   "있는 계획만"으로 좁힐 뿐 실제로 생산한 계획만으로 막지는 못한다(설계 문서 7장).
 //
 // 계산 코드는 앱(src/utils)과 같은 코드를 번들한 usageSuggestion.bundle.js 를 쓴다(npm run build:functions).
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
@@ -94,7 +95,8 @@ serve(async (req) => {
       recipeRows: recipesRes.data || [],
       catalogRows: catalogRes.data || [],
     });
-    if (!result) return json({ lines: [], skipped: { unlinked: [], excluded: [], countUnit: [] } });
+    // 반제품 계획이거나 계획의 제품·배합을 찾지 못함 — "관리 원료 없음"과 구분해 알린다
+    if (!result) return json({ error: '이 계획은 발효 원료 사용량을 계산할 수 없습니다.', code: 'not_computable' }, 422);
     return json(result);
   } catch (e) {
     return json({ error: `제안값 계산 실패: ${(e as Error)?.message || e}` }, 500);

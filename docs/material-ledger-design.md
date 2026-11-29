@@ -96,10 +96,12 @@
   - 서버 제안값의 보안·노출 범위
     - 호출자 토큰으로 `has_permission('menu.ledger')` 를 확인한다. 계획·리포트·제품·원료 목록(`material_catalog()`, 단가 없음)은 호출자 토큰으로 읽어 그 사람이 원래 볼 수 있는 것만 쓴다. 서비스 키로는 `product_recipes` 의 `product_id`·`ingredients` 만 읽는다(레시피 메모·부자재 구성은 읽지 않는다).
     - 응답: `{ lines: [{ materialId, name, unit, suggested }], skipped: { unlinked, excluded, countUnit } }`. 비율·레시피 메모·부자재 구성·단가는 넣지 않는다.
-    - 계획 내용은 클라이언트에서 받지 않고 `planId` 로 DB 에서 읽는다(꾸민 계획, 예: 한 제품 100 kg 으로 비율을 그대로 알아내지 못하게). 그 계획의 발효 리포트(`reportId`)가 실제로 있을 때만 계산한다.
+    - 계획 내용은 클라이언트에서 받지 않고 `planId` 로 DB 에서 읽는다(꾸민 계획, 예: 한 제품 100 kg 으로 비율을 그대로 알아내지 못하게). 그 계획의 발효 리포트(`reportId`)가 있어야 계산한다. 다만 리포트 권한(`menu.reports`)이 있으면 어느 계획에든 발효 리포트를 쓸 수 있으므로, 이 검사는 요청을 **DB 에 있는 계획**으로 좁힐 뿐 실제로 생산한 계획만으로 막지는 못한다.
+    - 계산할 수 없는 계획(반제품 계획, 제품·배합을 찾지 못함)은 `not_computable`(422)로 알리고, 화면은 "관리 원료 없음"과 구분해 안내한다.
+    - 확정 화면은 수불부를 다 읽고, 시작일이 있고, 아직 다 확정되지 않았을 때만 서버에 묻는다(쓰지 않을 합계를 받지 않게).
     - 남는 노출: 원료별 합계만으로도 비율을 어느 정도 짐작할 수 있다. 특히 한 품목만 만든 계획은 합계 ÷ 생산량으로 그 제품의 원재료 비율이 거의 그대로 보인다. 수불부 권한자는 리포트가 있는 계획마다 이 값을 받을 수 있다. 사용자가 이 점을 알고 받아들였다(2026-11-29). 수불부 권한은 이 점을 생각해 준다.
     - 방금 제출한 리포트는 저장 대기열을 거쳐 서버에 올라가므로, 서버가 "리포트 없음"(`report_not_found`)이라고 하면 앱이 몇 번 잠시 뒤 다시 묻는다. 그래도 실패하면 확정 화면에 안내와 "다시 불러오기"를 띄운다. 리포트 제출은 막지 않고, 건너뛰면 미확정으로 남아 나중에 확정한다.
-  - 계산 코드는 하나만 둔다: 함수는 `src/utils/usageSuggestion.js`(→ `materialLedger.js`·`recipeCalculator.js`·`remoteMapping.js`)를 esbuild 로 묶은 `usageSuggestion.bundle.js` 를 쓴다. `npm run build:functions` 로 다시 만들고, `npm test` 가 번들이 원본과 같은지 검사한다. Supabase 배포는 함수 폴더 밖 파일을 확실히 묶지 않아 `src/` 를 직접 import 하지 않는다. DB 행 → 앱 객체 변환(`remoteMapping.js`)도 앱 동기화와 함수가 함께 쓴다.
+  - 계산 코드는 하나만 둔다: 함수는 `src/utils/usageSuggestion.js`(→ `materialLedger.js`·`recipeCalculator.js`·`remoteMapping.js`)를 esbuild 로 묶은 `usageSuggestion.bundle.js` 를 쓴다. `npm run build:functions` 로 다시 만들고, `npm test` 가 번들이 원본과 같은지 검사한다(번들 결과가 esbuild 버전에 따라 달라지므로 esbuild 는 정확한 버전으로 고정한다). Supabase 배포는 함수 폴더 밖 파일을 확실히 묶지 않아 `src/` 를 직접 import 하지 않는다. DB 행 → 앱 객체 변환(`remoteMapping.js`)도 앱 동기화와 함수가 함께 쓴다.
   - 병입(제품 부자재)·반제품 제안(PR F)도 같은 함수에 출처를 더해 계산한다. 반제품 레시피도 `product_recipes` 에 있어 같은 방식으로 읽힌다.
 - 기능 권한 **"수불부 정정·조정"**(상위: 원료 수불부): 정정·취소, 실사 조정, 기초 재고 입력.
 - `src/utils/permissions.js` 와 SQL `permission_parent()` / `has_permission()` 을 함께 맞춘다.

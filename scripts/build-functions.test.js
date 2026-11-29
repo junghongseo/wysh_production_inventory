@@ -11,7 +11,7 @@ for (const b of BUNDLES) {
     console.log(`  ✅ ${b.out} 최신`);
   } else {
     failed++;
-    console.error(`  ❌ ${b.out} 가 ${b.entry} 와 다릅니다. npm run build:functions 로 다시 만드세요.`);
+    console.error(`  ❌ ${b.out} 가 ${b.entry} 와 다릅니다. npm run build:functions 로 다시 만드세요. (원본을 안 고쳤다면 esbuild 버전이 package.json 고정값과 같은지 확인)`);
   }
 }
 if (failed > 0) process.exit(1);
