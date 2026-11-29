@@ -24,14 +24,17 @@ const initialLine = (l) => ({ status: USAGE_LINE_STATUS.used, qty: String(l.sugg
  * props
  * - plan: 생산계획, source: 'fermentation' | 'bottling' | 'semi', sourceId: 리포트 id (반제품은 null)
  * - suggest(catalog): { lines: [{ materialId, name, unit, suggested }], skipped: { unlinked, excluded, countUnit } } | null
+ *   배합 데이터가 있는 사람은 앱에서 계산한다.
+ * - fetchSuggestion(): Promise<{ data?, error?, code? }> — suggest 가 없을 때 서버(Edge Function)에서 같은 모양의 제안값을 받는다.
+ *   배합 보기 권한이 없는 수불부 권한자용 (설계 문서 7장). 실패해도 리포트 제출은 이미 끝났고, 건너뛰고 나중에 확정할 수 있다.
  * - title: 화면 제목 (예: "발효 리포트 · 원료 사용 확정"), planLabel: 계획 이름
  */
-export default function UsageConfirmModal({ isOpen, onClose, plan, planLabel, source, sourceId = null, suggest, title }) {
+export default function UsageConfirmModal({ isOpen, onClose, plan, planLabel, source, sourceId = null, suggest, fetchSuggestion, title }) {
   if (!isOpen || !plan) return null;
-  return <UsageConfirmBody onClose={onClose} plan={plan} planLabel={planLabel} source={source} sourceId={sourceId} suggest={suggest} title={title} />;
+  return <UsageConfirmBody onClose={onClose} plan={plan} planLabel={planLabel} source={source} sourceId={sourceId} suggest={suggest} fetchSuggestion={fetchSuggestion} title={title} />;
 }
 
-function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest, title }) {
+function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest, fetchSuggestion, title }) {
   const { can, user } = useAuth();
   const { materialCosts } = useWysh();
   const canSeePrices = can('recipes.cost');
@@ -46,7 +49,11 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
   const catalogById = useMemo(() => new Map(catalog.map(m => [m.id, m])), [catalog]);
   const startDate = useMemo(() => ledgerStartDate(entries), [entries]);
   const status = useMemo(() => usageStatus(plan.id, source, confirmations), [plan.id, source, confirmations]);
-  const suggestion = useMemo(() => (catalog.length > 0 ? suggest(catalog) : null), [catalog, suggest]);
+  const remote = useRemoteSuggestion(suggest ? null : fetchSuggestion);
+  const suggestion = useMemo(() => {
+    if (suggest) return catalog.length > 0 ? suggest(catalog) : null;
+    return remote.result;
+  }, [catalog, suggest, remote.result]);
 
   // 확정할 줄: 처음이면 제안 전체, 일부 미확정이면 로트가 없어 남은 줄만
   const targetLines = useMemo(() => {
@@ -175,6 +182,16 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
     }
     if (!startDate) {
       return <div style={hintStyle}>아직 수불부 시작일(기초 재고)이 없어 사용량을 기록할 수 없습니다. 이번에는 건너뛰고, 기초 재고를 입력한 뒤 다시 확정하세요.</div>;
+    }
+    if (!suggest && remote.loading) return <div style={hintStyle}>원료 사용 제안값을 서버에서 계산하는 중…</div>;
+    if (!suggest && remote.error) {
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <ErrorList errors={[`원료 사용 제안값을 받지 못했습니다: ${remote.error}`]} />
+          <div style={hintStyle}>리포트는 저장되었습니다. 다시 불러오거나, 건너뛰고 나중에 리포트 이력의 "원료 사용" 버튼으로 확정하세요.</div>
+          <div><button type="button" className="btn-secondary" onClick={remote.retry}>다시 불러오기</button></div>
+        </div>
+      );
     }
     if (targetLines.length === 0) {
       return <div style={hintStyle}>이 계획의 레시피에서 수불부로 관리하는 원료를 찾지 못했습니다.</div>;
@@ -342,4 +359,32 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
       </div>
     </div>
   );
+}
+
+// 방금 제출한 리포트는 저장 대기열을 거쳐 서버에 올라가므로, 서버가 "리포트 없음"이라고 하면 잠시 뒤 다시 묻는다.
+const REMOTE_RETRY_DELAYS_MS = [0, 1500, 3000, 5000];
+
+/** 서버에서 제안값 받기. fetchSuggestion 이 없으면 아무것도 하지 않는다. */
+function useRemoteSuggestion(fetchSuggestion) {
+  const [state, setState] = useState({ loading: !!fetchSuggestion, result: null, error: '' });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!fetchSuggestion) return undefined;
+    let cancelled = false;
+    (async () => {
+      setState({ loading: true, result: null, error: '' });
+      let last = null;
+      for (const delay of REMOTE_RETRY_DELAYS_MS) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        if (cancelled) return;
+        last = await fetchSuggestion();
+        if (cancelled) return;
+        if (last?.data || last?.code !== 'report_not_found') break;
+      }
+      if (last?.data) setState({ loading: false, result: last.data, error: '' });
+      else setState({ loading: false, result: null, error: last?.error || '알 수 없는 오류' });
+    })();
+    return () => { cancelled = true; };
+  }, [fetchSuggestion, attempt]);
+  return { ...state, retry: () => setAttempt(a => a + 1) };
 }

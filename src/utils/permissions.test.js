@@ -10,6 +10,7 @@ import {
   resolveWorkerName,
   canReadRecipeData,
   canConfirmMaterialUsage,
+  usageSuggestSource,
   ADMIN_ONLY
 } from './permissions.js';
 
@@ -48,11 +49,18 @@ assert(canReadRecipeData(user(['calendar.plans'])) === false, '캘린더 없이 
 assert(canReadRecipeData(user([], { is_admin: true })) === true, '관리자');
 
 console.log('\n[canConfirmMaterialUsage]');
-assert(canConfirmMaterialUsage(user(['menu.ledger', 'menu.calendar'])) === false, '수불부만: 배합이 없어 제안값을 계산할 수 없음');
+assert(canConfirmMaterialUsage(user(['menu.ledger', 'menu.calendar'])) === true, '수불부만: 확정 가능 (제안값은 서버가 계산)');
 assert(canConfirmMaterialUsage(user(['menu.ledger', 'menu.calendar', 'calendar.recipe'])) === true, '수불부 + 배합표 보기');
 assert(canConfirmMaterialUsage(user(['menu.ledger', 'menu.recipes'])) === true, '수불부 + 레시피 설정');
 assert(canConfirmMaterialUsage(user(['menu.calendar', 'calendar.recipe'])) === false, '배합만: 수불부 권한 없음');
 assert(canConfirmMaterialUsage(user([], { is_admin: true })) === true, '관리자');
+
+console.log('\n[usageSuggestSource]');
+assert(usageSuggestSource(user(['menu.ledger', 'menu.reports'])) === 'server', '수불부만: 서버가 원료별 합계만 계산');
+assert(usageSuggestSource(user(['menu.ledger', 'menu.calendar', 'calendar.recipe'])) === 'local', '수불부 + 배합표 보기: 앱에서 계산');
+assert(usageSuggestSource(user(['menu.ledger', 'menu.recipes'])) === 'local', '수불부 + 레시피 설정: 앱에서 계산');
+assert(usageSuggestSource(user(['menu.reports', 'menu.recipes'])) === null, '수불부 권한 없음: 확정 못 함');
+assert(usageSuggestSource(user([], { is_admin: true })) === 'local', '관리자: 앱에서 계산');
 
 console.log('\n[tabs]');
 assert(canViewTab(user(['menu.orders']), 'order-view') === true, '주문 탭');
