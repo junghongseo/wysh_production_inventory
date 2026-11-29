@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import MaterialCostModal from '../modals/MaterialCostModal';
+import { fetchMaterialLedgerUsage } from '../../services/supabaseService';
 
 const MaterialCostListSection = ({ 
   materialCosts = [], 
@@ -13,6 +14,15 @@ const MaterialCostListSection = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState(null);
+  // 수불 기록(로트)이 있는 원료: 삭제와 단위 계열(g·ml·개) 변경을 막는다 (DB 도 막는다)
+  const [ledgerUsage, setLedgerUsage] = useState(() => new Set());
+  useEffect(() => {
+    let cancelled = false;
+    fetchMaterialLedgerUsage()
+      .then(ids => { if (!cancelled) setLedgerUsage(ids); })
+      .catch(e => console.warn('Ledger usage fetch failed:', e));
+    return () => { cancelled = true; };
+  }, []);
 
   // Helper function to calculate VAT-exclusive unit cost
   const calculateUnitCosts = (item) => {
@@ -115,6 +125,10 @@ const MaterialCostListSection = ({
   };
 
   const handleDelete = (item) => {
+    if (ledgerUsage.has(item.id)) {
+      window.alert(`[${item.name}]에는 원료 수불부 기록이 있어 삭제할 수 없습니다.\n더 쓰지 않는 원료라면 원료 수불부 > 원료 설정에서 "사용 중지"로 숨기세요.`);
+      return;
+    }
     if (window.confirm(`[${item.name}] 항목을 단가 리스트에서 삭제하시겠습니까?`)) {
       onDeleteMaterial(item.id);
     }
@@ -397,6 +411,7 @@ const MaterialCostListSection = ({
         onClose={() => setIsModalOpen(false)}
         onSave={handleSaveModal}
         editingMaterial={editingMaterial}
+        hasLedgerRecords={!!editingMaterial && ledgerUsage.has(editingMaterial.id)}
       />
 
     </div>

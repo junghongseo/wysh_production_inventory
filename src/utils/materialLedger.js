@@ -499,3 +499,332 @@ export const buildOpening = (rows, material, { startDate, lots = [], newId, user
 /** 기본 단위 수량 표시 (예: 1,234.5 g) */
 export const formatQty = (qty, unit) =>
   `${roundQty(qty).toLocaleString('ko-KR', { maximumFractionDigits: 3 })} ${baseUnitLabel(unit)}`;
+
+// ---------------------------------------------------------------------------
+// 1단계 PR D: 원료 설정, 정정·취소, 실사 조정, 알림, 월간 수불부 출력
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ymdToUtc = (ymd) => {
+  const [y, m, d] = String(ymd || '').split('-').map(Number);
+  return Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d) ? Date.UTC(y, m - 1, d) : NaN;
+};
+
+/** 두 날짜(YYYY-MM-DD) 사이 일수 (to - from). 잘못된 날짜면 null */
+export const daysBetween = (from, to) => {
+  const diff = ymdToUtc(to) - ymdToUtc(from);
+  return Number.isFinite(diff) ? Math.round(diff / DAY_MS) : null;
+};
+
+// --- 원료 설정 (material_costs 의 수불부 칸) --------------------------------------
+
+export const DEFAULT_EXPIRY_ALERT_DAYS = 7;
+
+/** 단가표 항목(camelCase)의 수불부 설정 칸 */
+export const LEDGER_SETTING_FIELDS = ['ledgerExcluded', 'isInactive', 'safetyStock', 'expiryAlertDays', 'materialCode'];
+
+/** 원료코드 정리: 앞뒤 공백 제거, 영문 대문자. 비면 '' */
+export const normalizeMaterialCode = (code) => String(code || '').trim().toUpperCase();
+
+/**
+ * 원료 설정 입력 검사.
+ * form: { ledgerExcluded, isInactive, safetyStock(문자열·숫자·빈값), expiryAlertDays, materialCode }
+ * others: 다른 원료 목록 (원료코드 중복 검사)
+ */
+export const validateMaterialSettings = (form, material, others = []) => {
+  const errors = [];
+  const code = normalizeMaterialCode(form.materialCode);
+  if (code) {
+    if (!/^[A-Z0-9]{1,12}$/.test(code)) errors.push('원료코드는 영문·숫자 12자 이내로 입력하세요 (하이픈·공백 없이).');
+    const dup = others.find(o => o.id !== material?.id && normalizeMaterialCode(o.materialCode) === code);
+    if (dup) errors.push(`원료코드 ${code} 는 이미 "${dup.name}" 에 쓰고 있습니다.`);
+  }
+  if (!isBlank(form.safetyStock)) {
+    const n = Number(form.safetyStock);
+    if (!Number.isFinite(n) || n < 0) errors.push('안전 재고량은 0 이상 숫자로 입력하세요 (비우면 알림 없음).');
+  }
+  const days = isBlank(form.expiryAlertDays) ? DEFAULT_EXPIRY_ALERT_DAYS : Number(form.expiryAlertDays);
+  if (!Number.isInteger(days) || days < 0 || days > 365) errors.push('임박 알림 일수는 0~365 사이 정수로 입력하세요.');
+  return errors;
+};
+
+/** 설정 입력 → 단가표 항목에 넣을 값 */
+export const settingsToMaterialPatch = (form) => ({
+  ledgerExcluded: !!form.ledgerExcluded,
+  isInactive: !!form.isInactive,
+  safetyStock: isBlank(form.safetyStock) ? null : roundQty(form.safetyStock),
+  expiryAlertDays: isBlank(form.expiryAlertDays) ? DEFAULT_EXPIRY_ALERT_DAYS : Number(form.expiryAlertDays),
+  materialCode: normalizeMaterialCode(form.materialCode)
+});
+
+/** 원료 → 설정 입력 초기값 */
+export const materialToSettingsForm = (m = {}) => ({
+  ledgerExcluded: !!m.ledgerExcluded,
+  isInactive: !!m.isInactive,
+  safetyStock: m.safetyStock === null || m.safetyStock === undefined ? '' : String(m.safetyStock),
+  expiryAlertDays: String(m.expiryAlertDays ?? DEFAULT_EXPIRY_ALERT_DAYS),
+  materialCode: m.materialCode || ''
+});
+
+/** 설정 입력이 원래 값과 다른지 */
+export const settingsChanged = (form, material) => {
+  const a = settingsToMaterialPatch(form);
+  const b = settingsToMaterialPatch(materialToSettingsForm(material));
+  return LEDGER_SETTING_FIELDS.some(f => a[f] !== b[f]);
+};
+
+/**
+ * 원료 목록(rpc 결과)에 단가표(WyshContext, 저장 대기 포함)의 값을 덮어 보인다.
+ * 원가 권한자가 설정을 바꾸면 수불부 목록이 바로 따라오게 하기 위함. 단가표에 그 칸이 없으면 목록 값을 둔다.
+ */
+export const mergeCatalogSettings = (catalog = [], priceTable = []) => {
+  if (!priceTable || priceTable.length === 0) return catalog;
+  const byId = new Map(priceTable.map(p => [p.id, p]));
+  const fields = [...LEDGER_SETTING_FIELDS, 'name', 'manufacturer', 'supplier', 'packageQty', 'unit', 'category'];
+  return catalog.map(m => {
+    const p = byId.get(m.id);
+    if (!p) return m;
+    const patch = {};
+    fields.forEach(f => { if (p[f] !== undefined) patch[f] = p[f]; });
+    return { ...m, ...patch };
+  });
+};
+
+/** 수불 기록이 있는 원료는 단위 계열(g·ml·개)을 바꿀 수 없다 (kg ↔ g 처럼 같은 계열은 된다) */
+export const canChangeUnit = (oldUnit, newUnit, hasRecords) =>
+  !hasRecords || unitFamily(oldUnit) === unitFamily(newUnit);
+
+// --- 정정·취소 -------------------------------------------------------------------
+
+/** 이미 정정(취소)된 기록 id 모음 */
+export const correctedIds = (entries = []) => new Set(entries.filter(e => e.kind === 'correction' && e.correctsId).map(e => e.correctsId));
+
+/**
+ * 이 기록을 정정할 수 있는지. 정정 기록·부적합 기록은 안 되고, 한 기록은 한 번만 정정한다.
+ * @returns {string|null} 안 되는 이유 (되면 null)
+ */
+export const correctionBlocker = (entry, entries = []) => {
+  if (!entry) return '정정할 기록을 고르세요.';
+  if (entry.kind === 'correction') return '정정 기록은 다시 정정할 수 없습니다. 새 기록으로 바로잡으세요.';
+  if (entry.kind === 'reject') return '부적합·반품 기록은 정정할 수 없습니다. 잘못 판정했다면 새로 입고 등록하세요.';
+  if (entry.pending) return '아직 서버로 전송되지 않은 기록입니다. 전송된 뒤 정정하세요.';
+  if (correctedIds(entries).has(entry.id)) return '이미 정정(취소)된 기록입니다.';
+  return null;
+};
+
+/** 바른 수량 입력 → 그 구분의 부호 있는 수량. 사용은 음수, 입고·기초는 양수, 실사 조정은 입력 부호 그대로 */
+export const signedQuantityFor = (kind, qty) => {
+  const n = roundQty(qty);
+  if (kind === 'use') return -Math.abs(n);
+  if (kind === 'adjust') return n;
+  return Math.abs(n);
+};
+
+/** 정정 입력 검사. form: { reason, replaceQty } (replaceQty 가 비면 취소만) */
+export const validateCorrection = (target, form, { entries = [], material = null } = {}) => {
+  const errors = [];
+  const blocker = correctionBlocker(target, entries);
+  if (blocker) errors.push(blocker);
+  if (!String(form.reason || '').trim()) errors.push('정정 사유를 입력하세요.');
+  if (target && !blocker && !isBlank(form.replaceQty)) {
+    const n = Number(form.replaceQty);
+    if (!Number.isFinite(n)) errors.push('바른 수량을 숫자로 입력하세요.');
+    else if (target.kind === 'adjust' ? n === 0 : n <= 0) {
+      errors.push(target.kind === 'adjust'
+        ? '바른 조정 수량은 0이 아니어야 합니다 (취소만 하려면 비워 두세요).'
+        : '바른 수량은 0보다 크게 입력하세요 (취소만 하려면 비워 두세요).');
+    } else if (signedQuantityFor(target.kind, n) === roundQty(target.quantity)) {
+      errors.push('바른 수량이 원래 기록과 같습니다.');
+    }
+    if (material?.ledgerExcluded) errors.push('수불부 관리 제외 원료라 새 기록은 남길 수 없습니다. 취소만 할 수 있습니다.');
+  }
+  return errors;
+};
+
+/**
+ * 정정 → [정정 기록(원래 수량을 정확히 취소)] + (바른 수량이 있으면) [같은 구분·같은 로트·같은 일자의 새 기록].
+ * 원래 기록은 그대로 둔다. 작성 시각은 서버가 따로 남긴다.
+ */
+export const buildCorrection = (target, form, { newId, userId = null }) => {
+  const reason = String(form.reason || '').trim();
+  const base = {
+    materialId: target.materialId,
+    lotId: target.lotId,
+    entryDate: target.entryDate,
+    source: target.source || 'manual',
+    sourceId: target.sourceId || null,
+    planId: target.planId || null,
+    createdBy: userId
+  };
+  const out = [{ ...base, id: newId(), kind: 'correction', quantity: roundQty(-target.quantity), reason, correctsId: target.id }];
+  if (!isBlank(form.replaceQty)) {
+    out.push({ ...base, id: newId(), kind: target.kind, quantity: signedQuantityFor(target.kind, form.replaceQty), reason: `정정: ${reason}` });
+  }
+  return out;
+};
+
+// --- 실사 조정 -------------------------------------------------------------------
+
+/** 그날까지(그날 포함)의 로트별 잔량 */
+export const lotBalancesAsOf = (entries = [], date = '') =>
+  lotBalances(date ? entries.filter(e => e.entryDate <= date) : entries);
+
+/** 실사 입력 검사. form: { date, reason, counts: { [lotId]: 입력값 } } — 빈 칸은 세지 않은 로트 */
+export const validateStocktake = (form, { startDate = null, today = '' } = {}) => {
+  const errors = [];
+  if (!startDate) errors.push('기초 재고가 없어 실사를 할 수 없습니다. 기초 재고부터 입력하세요.');
+  if (!form.date) errors.push('실사일을 입력하세요.');
+  else {
+    if (startDate && form.date < startDate) errors.push(`실사일이 수불부 시작일(${startDate})보다 빠릅니다.`);
+    if (today && form.date > today) errors.push('실사일은 오늘 이후로 입력할 수 없습니다.');
+  }
+  const counted = Object.values(form.counts || {}).filter(v => !isBlank(v));
+  if (counted.length === 0) errors.push('실사 수량을 한 로트 이상 입력하세요.');
+  if (counted.some(v => !Number.isFinite(Number(v)) || Number(v) < 0)) errors.push('실사 수량은 0 이상 숫자로 입력하세요.');
+  if (!String(form.reason || '').trim()) errors.push('실사 사유(예: 월간 실사)를 입력하세요.');
+  return errors;
+};
+
+/**
+ * 실사 → 로트마다 실사 조정 기록 (수량 = 실사 수량 - 그날까지 장부 잔량).
+ * 차이가 없어도 0 으로 남긴다(그날 실사했다는 기록. 월 1회 실사 알림이 이것을 본다).
+ * @returns {{ entry, lot, book:number, counted:number, diff:number }[]}
+ */
+export const buildStocktake = (form, lots = [], entries = [], { newId, userId = null }) => {
+  const balances = lotBalancesAsOf(entries, form.date);
+  const reason = String(form.reason || '').trim();
+  const lotById = new Map(lots.map(l => [l.id, l]));
+  return Object.entries(form.counts || {})
+    .filter(([lotId, v]) => !isBlank(v) && lotById.has(lotId))
+    .map(([lotId, v]) => {
+      const lot = lotById.get(lotId);
+      const book = balances.get(lotId) || 0;
+      const counted = roundQty(v);
+      const diff = roundQty(counted - book);
+      return {
+        lot, book, counted, diff,
+        entry: { id: newId(), materialId: lot.materialId, lotId, entryDate: form.date, kind: 'adjust', quantity: diff, source: 'manual', reason, createdBy: userId }
+      };
+    });
+};
+
+export const STOCKTAKE_INTERVAL_DAYS = 30;
+
+/** 마지막 실사일 (실사 조정 기록의 가장 늦은 일자). 없으면 null */
+export const lastStocktakeDate = (entries = []) =>
+  entries.filter(e => e.kind === 'adjust').reduce((max, e) => (!max || e.entryDate > max ? e.entryDate : max), null);
+
+/**
+ * 월 1회 실사 권장 알림. 마지막 실사(없으면 시작일)부터 30일이 지나면 due.
+ * @returns {{ due:boolean, lastDate:string|null, since:string|null, days:number|null }}
+ */
+export const stocktakeReminder = (entries = [], today = '', intervalDays = STOCKTAKE_INTERVAL_DAYS) => {
+  const start = ledgerStartDate(entries);
+  if (!start) return { due: false, lastDate: null, since: null, days: null };
+  const lastDate = lastStocktakeDate(entries);
+  const since = lastDate || start;
+  const days = daysBetween(since, today);
+  return { due: days !== null && days >= intervalDays, lastDate, since, days };
+};
+
+// --- 알림 -----------------------------------------------------------------------
+
+/**
+ * 안전 재고 미만 원료와 유통기한 임박(지남 포함) 로트.
+ * materials: 수불부 원료(관리 제외·사용 중지를 뺀 목록). 로트가 하나도 없는 원료는 안전 재고 알림에서 뺀다.
+ */
+export const ledgerAlerts = (materials = [], lots = [], entries = [], today = '') => {
+  const byMaterial = materialBalances(entries);
+  const byLot = lotBalances(entries);
+  const lowStock = [];
+  const expiring = [];
+  materials.forEach(m => {
+    const mine = lots.filter(l => l.materialId === m.id);
+    if (m.safetyStock !== null && m.safetyStock !== undefined && mine.length > 0) {
+      const balance = byMaterial.get(m.id) || 0;
+      if (balance < m.safetyStock) lowStock.push({ material: m, balance });
+    }
+    const alertDays = Number.isFinite(Number(m.expiryAlertDays)) ? Number(m.expiryAlertDays) : DEFAULT_EXPIRY_ALERT_DAYS;
+    mine.forEach(l => {
+      const balance = byLot.get(l.id) || 0;
+      if (l.status !== 'accepted' || balance <= 0) return;
+      const daysLeft = daysBetween(today, l.expiryDate);
+      if (daysLeft !== null && daysLeft <= alertDays) expiring.push({ lot: l, material: m, balance, daysLeft, expired: daysLeft < 0 });
+    });
+  });
+  expiring.sort((a, b) => a.daysLeft - b.daysLeft);
+  return {
+    lowStock,
+    expiring,
+    count: lowStock.length + expiring.length,
+    lowStockIds: new Set(lowStock.map(x => x.material.id)),
+    expiringLotIds: new Set(expiring.map(x => x.lot.id)),
+    expiringMaterialIds: new Set(expiring.map(x => x.material.id))
+  };
+};
+
+// --- 월간 수불부 (인쇄·엑셀) --------------------------------------------------------
+
+/** 'YYYY-MM' → { from: 'YYYY-MM-01', to: 그달 마지막 날 }. 잘못되면 null */
+export const monthRange = (month) => {
+  const [y, m] = String(month || '').split('-').map(Number);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) return null;
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const mm = String(m).padStart(2, '0');
+  return { from: `${y}-${mm}-01`, to: `${y}-${mm}-${String(last).padStart(2, '0')}` };
+};
+
+/**
+ * 원료 1개의 월간 수불부. 잔량은 그 원료의 누계(전월 이월 포함).
+ * 확인자: 입고·부적합은 입고 검사 확인자, 그 밖에는 기록 작성자. nameOf(userId) 로 이름을 만든다.
+ */
+export const monthlyLedger = (material, lots = [], entries = [], month = '', nameOf = (id) => id || '') => {
+  const range = monthRange(month);
+  if (!material || !range) return null;
+  const mine = entries.filter(e => e.materialId === material.id).sort(compareEntries);
+  const lotById = new Map(lots.map(l => [l.id, l]));
+  const corrected = correctedIds(entries);
+  const carried = roundQty(mine.filter(e => e.entryDate < range.from).reduce((s, e) => s + e.quantity, 0));
+  let balance = carried;
+  let totalIn = 0;
+  let totalOut = 0;
+  const rows = mine.filter(e => e.entryDate >= range.from && e.entryDate <= range.to).map(e => {
+    balance = roundQty(balance + e.quantity);
+    if (e.quantity > 0) totalIn = roundQty(totalIn + e.quantity);
+    if (e.quantity < 0) totalOut = roundQty(totalOut - e.quantity);
+    const lot = lotById.get(e.lotId);
+    const checkerId = (e.kind === 'receipt' || e.kind === 'reject') && lot?.inspectedBy ? lot.inspectedBy : e.createdBy;
+    return {
+      id: e.id,
+      date: e.entryDate,
+      kind: e.kind,
+      kindLabel: LEDGER_KIND_LABELS[e.kind] || e.kind,
+      quantity: roundQty(e.quantity),
+      balance,
+      lotNo: lot?.lotNo || '',
+      expiryDate: lot?.expiryDate || '',
+      checker: nameOf(checkerId) || '',
+      reason: e.reason || '',
+      corrected: corrected.has(e.id)
+    };
+  });
+  return { material, month, ...range, carried, closing: balance, totalIn, totalOut, rows };
+};
+
+export const MONTHLY_LEDGER_HEADER = ['일자', '구분', '수량', '잔량', '로트', '유통기한', '확인자', '비고'];
+
+/** 월간 수불부 비고 칸: 정정됨 표시 + 사유 */
+export const monthlyRowNote = (r) => [r.corrected ? '정정됨' : '', r.reason].filter(Boolean).join(' · ');
+
+/** 월간 수불부 → 엑셀 시트 줄. 제목, 머리글, 전월 이월, 기록, 월 합계 */
+export const monthlyLedgerSheetRows = (report) => {
+  if (!report) return [];
+  const unit = baseUnitLabel(report.material.unit);
+  return [
+    [`${report.material.name} 월간 수불부 (${report.month}, 단위 ${unit})`],
+    MONTHLY_LEDGER_HEADER,
+    [report.from, '전월 이월', '', report.carried, '', '', '', ''],
+    ...report.rows.map(r => [r.date, r.kindLabel, r.quantity, r.balance, r.lotNo, r.expiryDate, r.checker, monthlyRowNote(r)]),
+    [report.to, '월 합계', '', report.closing, '', '', '', `들어옴 ${report.totalIn} · 나감 ${report.totalOut}`]
+  ];
+};

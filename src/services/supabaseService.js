@@ -189,7 +189,15 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
         priceVatInclusive: parseFloat(m.price_vat_inclusive) || 0,
         taxType: m.tax_type || 'taxable',
         memo: m.memo || '',
-        updatedAt: m.updated_at
+        updatedAt: m.updated_at,
+        // 수불부 설정 (supabase_material_ledger_migration.sql). 칸이 없던 예전 DB 면 undefined 로 둔다.
+        ...(m.ledger_excluded !== undefined ? {
+          ledgerExcluded: !!m.ledger_excluded,
+          isInactive: !!m.is_inactive,
+          safetyStock: m.safety_stock === null || m.safety_stock === undefined ? null : Number(m.safety_stock),
+          expiryAlertDays: m.expiry_alert_days === null || m.expiry_alert_days === undefined ? 7 : Number(m.expiry_alert_days),
+          materialCode: m.material_code || ''
+        } : {})
       }));
     }
   } catch (errMaterialsFetch) {
@@ -654,6 +662,12 @@ export const pushMaterialCostToSupabase = async (materialCost) => {
       memo: materialCost.memo || '',
       updated_at: materialCost.updatedAt || new Date().toISOString()
     };
+    // 수불부 설정은 값이 있을 때만 보낸다 (예전에 저장해 둔 항목이 서버 설정을 기본값으로 덮어쓰지 않도록)
+    if (materialCost.ledgerExcluded !== undefined) dbMaterial.ledger_excluded = !!materialCost.ledgerExcluded;
+    if (materialCost.isInactive !== undefined) dbMaterial.is_inactive = !!materialCost.isInactive;
+    if (materialCost.safetyStock !== undefined) dbMaterial.safety_stock = materialCost.safetyStock;
+    if (materialCost.expiryAlertDays !== undefined) dbMaterial.expiry_alert_days = materialCost.expiryAlertDays;
+    if (materialCost.materialCode !== undefined) dbMaterial.material_code = materialCost.materialCode || null;
     const { error } = await supabase.from('material_costs').upsert(dbMaterial);
     return settle("Supabase push material_costs warning:", error);
   } catch (e) {
@@ -696,6 +710,19 @@ export const fetchMaterialCatalog = async () => {
   const { data, error } = await supabase.rpc('material_catalog');
   if (error) throw error;
   return data || [];
+};
+
+/**
+ * 수불 기록(로트)이 있는 원료 id. 단가표에서 삭제·단위 계열 변경을 미리 막는 데 쓴다.
+ * rpc('material_ledger_usage') 가 아직 없으면 로트 표를 직접 읽는다(수불부 권한자만 보임).
+ */
+export const fetchMaterialLedgerUsage = async () => {
+  if (!supabase) return new Set();
+  const { data, error } = await supabase.rpc('material_ledger_usage');
+  if (!error) return new Set((data || []).map(r => r.material_id));
+  const fallback = await supabase.from('material_lots').select('material_id');
+  if (fallback.error) throw fallback.error;
+  return new Set((fallback.data || []).map(r => r.material_id));
 };
 
 export const fetchMaterialLots = () =>
