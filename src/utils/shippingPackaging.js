@@ -1,7 +1,9 @@
 // 원료 수불부 3단계: 출고 포장재 계산 (docs/material-ledger-design.md 5장, 8장 3단계 PR H).
 // 출고표(shipping_charts.results: [{ orderType, count }])와 박스 규칙표·상품명 연결표로 박스·부자재 사용량을 제안한다.
 // 순수 함수만 둔다. 화면·서버 호출은 components/ledger, services 에서 한다.
-import { unitFamily } from './materialLedger.js';
+import {
+  unitFamily, roundQty, correctedIds, correctionBlocker, buildCorrection, usableLots, allocateLots, USAGE_LINE_STATUS
+} from './materialLedger.js';
 
 // ---------------------------------------------------------------------------
 // 주문 구성 되살리기
@@ -348,4 +350,134 @@ export const suggestShippingUsage = (chart, { boxRules = [], mappings = [], cata
     skipped,
     orders
   };
+};
+
+// ---------------------------------------------------------------------------
+// 출고표 재저장 정정 (설계 문서 5장, 8장 3단계 PR J)
+// 포장재를 확정한 날의 출고표를 다시 저장해 제안값이 바뀌면, 바뀐 포장재만 이전 사용 기록을 정확히 취소(정정)하고
+// 새 수량으로 사용 기록을 다시 남긴다. 사유는 "출고표 재저장".
+// ---------------------------------------------------------------------------
+
+export const RESAVE_REASON = '출고표 재저장';
+
+const sameQty = (a, b) => roundQty(Number(a) || 0) === roundQty(Number(b) || 0);
+
+/**
+ * 제안값이 바뀐 포장재 id. 원료마다 마지막 확정 줄의 제안값(suggested)과 새 제안값을 비교한다.
+ * - 로트가 없어 미확정으로 남은 줄(no_lot)은 보지 않는다 (확정 화면이 새 제안값으로 처리한다).
+ * - 새로 생긴 포장재는 0 → 새 값, 없어진 포장재는 이전 값 → 0 으로 본다.
+ * - 작업자가 제안값과 다르게 확정했어도 제안값이 그대로면 바뀌지 않은 것으로 본다.
+ * status: usageStatus() 결과, suggestion: suggestShippingUsage() 결과
+ * @returns {string[]}
+ */
+export const shippingResaveChangedIds = (status, suggestion) => {
+  if (!status || status.state === 'none' || !suggestion) return [];
+  const prev = new Map();
+  const noLot = new Set();
+  status.lineByMaterial.forEach((l, id) => {
+    if (l.status === USAGE_LINE_STATUS.noLot) noLot.add(id);
+    else prev.set(id, l.suggested ?? 0);
+  });
+  const next = new Map((suggestion.lines || []).map(l => [l.materialId, l.suggested]));
+  const ids = [...new Set([...prev.keys(), ...next.keys()])].filter(id => !noLot.has(id));
+  return ids.filter(id => !sameQty(prev.get(id), next.get(id)));
+};
+
+/** 계획·출처의 아직 정정(취소)되지 않은 사용 기록. 수동 정정으로 다시 남긴 기록도 들어간다. */
+export const liveUsageEntries = (planId, source, entries = []) => {
+  const corrected = correctedIds(entries);
+  return entries.filter(e => e.kind === 'use' && e.planId === planId && e.source === source && !corrected.has(e.id));
+};
+
+/**
+ * 재저장 정정 화면의 줄. 바뀐 포장재마다 이전 제안값, 지금 기록된 양(정정되지 않은 사용 기록 합계), 새 제안값.
+ * blocker: 이 포장재의 사용 기록이 아직 전송 대기 중이면 그 이유 (정정할 수 없음)
+ * usageDate: 새 기록 일자 = 마지막 확정의 사용 일자 (정정 기록은 원래 기록의 일자를 따른다)
+ * @returns {{ lines: { materialId, name, unit, prevSuggested, recorded, newSuggested, blocker }[], usageDate: string|null }}
+ */
+export const shippingResaveChanges = (status, suggestion, { planId, source = 'shipping', entries = [], catalog = [] } = {}) => {
+  const ids = shippingResaveChangedIds(status, suggestion);
+  const byId = new Map(catalog.map(m => [m.id, m]));
+  const suggested = new Map((suggestion?.lines || []).map(l => [l.materialId, l]));
+  const live = liveUsageEntries(planId, source, entries);
+  const lines = ids.map(id => {
+    const s = suggested.get(id);
+    const m = byId.get(id);
+    const mine = live.filter(e => e.materialId === id);
+    const pending = mine.find(e => correctionBlocker(e, entries));
+    return {
+      materialId: id,
+      name: s?.name || m?.name || id,
+      unit: s?.unit || m?.unit || '개',
+      prevSuggested: status.lineByMaterial.get(id)?.suggested ?? 0,
+      recorded: roundQty(-mine.reduce((sum, e) => sum + (Number(e.quantity) || 0), 0)) || 0, // -0 이 아니게
+      newSuggested: s?.suggested ?? 0,
+      blocker: pending ? correctionBlocker(pending, entries) : null
+    };
+  });
+  const last = status?.confirmations?.length ? status.confirmations[status.confirmations.length - 1] : null;
+  return { lines, usageDate: last?.usageDate || null };
+};
+
+/**
+ * 재저장 정정 입력 검사. form: { date, lines: [{ materialId, name, qty, blocker }] }
+ * canCorrect: 정정 기록은 "수불부 정정·조정" 권한자만 남길 수 있다(RLS).
+ */
+export const validateResave = (form, { canCorrect = false } = {}) => {
+  const errors = [];
+  if (!canCorrect) errors.push('정정 기록은 "수불부 정정·조정" 권한자만 남길 수 있습니다.');
+  if (!form?.date) errors.push('사용 일자가 없습니다.');
+  const lines = form?.lines || [];
+  if (lines.length === 0) errors.push('바뀐 포장재가 없습니다.');
+  lines.forEach(l => {
+    if (l.blocker) errors.push(`${l.name}: ${l.blocker}`);
+    if (isBlank(l.qty) || !Number.isFinite(Number(l.qty)) || Number(l.qty) < 0) errors.push(`${l.name}: 새 수량은 0 이상 숫자로 입력하세요.`);
+  });
+  return errors;
+};
+
+/**
+ * 재저장 정정 기록 만들기.
+ * 포장재마다 [정정되지 않은 사용 기록을 정확히 취소하는 정정 기록] + [새 수량을 유통기한 빠른 순으로 다시 배정한 사용 기록].
+ * 배정은 취소분을 되돌린 잔량 기준이다. 새 수량 0 은 "안 씀", 로트가 없으면 "로트 없음"(미확정으로 남음).
+ * 바뀐 포장재 줄만 담은 확정 기록을 더해, 다음 재저장 때는 새 제안값과 비교한다.
+ * form: { date, lines: [{ materialId, newSuggested, qty }] }
+ * @returns {{ entries: object[], confirmation: object, results: { materialId, cancelled, allocations, overdraw, status }[] }}
+ */
+export const buildResaveCorrection = (form, { planId, source = 'shipping', sourceId = null, entries = [], lots = [], newId, userId = null }) => {
+  const live = liveUsageEntries(planId, source, entries);
+  const out = [];
+  const results = [];
+  let after = entries.slice();
+  const lines = (form.lines || []).map(l => {
+    const cancels = live.filter(e => e.materialId === l.materialId)
+      .map(e => buildCorrection(e, { reason: RESAVE_REASON }, { newId, userId })[0]);
+    out.push(...cancels);
+    after = [...after, ...cancels];
+    const qty = roundQty(Number(l.qty) || 0);
+    const cancelled = roundQty(cancels.reduce((s, e) => s + (Number(e.quantity) || 0), 0)); // 취소한 사용량 (양수)
+    const usable = usableLots(l.materialId, lots, after, form.date);
+    let status = USAGE_LINE_STATUS.used;
+    let allocations = [];
+    let overdraw = 0;
+    if (!(qty > 0)) status = USAGE_LINE_STATUS.notUsed;
+    else {
+      const a = allocateLots(qty, usable);
+      if (a.noLot) status = USAGE_LINE_STATUS.noLot;
+      else {
+        allocations = a.allocations;
+        overdraw = a.overdraw;
+        const uses = allocations.map(x => ({
+          id: newId(), materialId: l.materialId, lotId: x.lotId, entryDate: form.date, kind: 'use',
+          quantity: -x.qty, source, sourceId, planId, reason: RESAVE_REASON, createdBy: userId
+        }));
+        out.push(...uses);
+        after = [...after, ...uses];
+      }
+    }
+    results.push({ materialId: l.materialId, cancelled, allocations, overdraw, status });
+    return { materialId: l.materialId, suggested: l.newSuggested ?? null, quantity: status === USAGE_LINE_STATUS.used ? qty : 0, status };
+  });
+  const confirmation = { id: newId(), planId, source, sourceId, usageDate: form.date, lines, createdBy: userId };
+  return { entries: out, confirmation, results };
 };

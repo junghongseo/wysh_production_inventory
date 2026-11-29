@@ -19,6 +19,7 @@ import {
 const REFRESH_MS = 10 * 60 * 1000;
 const NO_PRICES = [];
 const NO_CHARTS = [];
+const NO_CATALOG = [];
 
 let snapshot = null; // { catalog, lots, entries, confirmations } — 서버 값 (화면 객체)
 let version = 0;
@@ -92,7 +93,8 @@ const getVersion = () => version;
 /**
  * 수불부 상태 (서버 값 + 저장 대기 항목).
  * enabled: 수불부 메뉴 권한. priceTable: 단가표(원가 권한자만, 수불부 설정을 바로 반영).
- * @returns {{ loaded:boolean, startDate:string|null, confirmations:object[], alertCount:number }}
+ * @returns {{ loaded:boolean, startDate:string|null, confirmations:object[], alertCount:number, catalog:object[] }}
+ *   catalog: 원료 목록(단가 없음, 수불부 설정 반영) — 출고표 재저장 때 포장재 제안값을 다시 계산하는 데 쓴다
  */
 export function useLedgerStatus(enabled, priceTable = NO_PRICES) {
   const v = useSyncExternalStore(subscribe, getVersion);
@@ -103,14 +105,16 @@ export function useLedgerStatus(enabled, priceTable = NO_PRICES) {
   }, [enabled]);
   const today = getTodayStr();
   return useMemo(() => {
-    if (!enabled || !snapshot) return { loaded: false, startDate: null, confirmations: [], alertCount: 0 };
+    if (!enabled || !snapshot) return { loaded: false, startDate: null, confirmations: [], alertCount: 0, catalog: NO_CATALOG };
     const merged = applyPendingLedger(snapshot, ledgerQueue());
-    const materials = ledgerMaterials(mergeCatalogSettings(snapshot.catalog, priceTable));
+    const catalog = mergeCatalogSettings(snapshot.catalog, priceTable);
+    const materials = ledgerMaterials(catalog);
     return {
       loaded: true,
       startDate: ledgerStartDate(merged.entries),
       confirmations: merged.confirmations,
-      alertCount: ledgerAlerts(materials, merged.lots, merged.entries, today).count
+      alertCount: ledgerAlerts(materials, merged.lots, merged.entries, today).count,
+      catalog
     };
     // v: 저장소가 바뀔 때마다 다시 계산
     // eslint-disable-next-line react-hooks/exhaustive-deps

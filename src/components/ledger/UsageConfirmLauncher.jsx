@@ -9,18 +9,22 @@ import { suggestShippingUsage } from '../../utils/shippingPackaging';
 import { usageSuggestSource } from '../../utils/permissions';
 import { fetchUsageSuggestion } from '../../services/supabaseService';
 import UsageConfirmModal from './UsageConfirmModal';
+import ShippingResaveModal from './ShippingResaveModal';
 import useShippingPackData from './useShippingPackData';
 
 const TITLES = {
   fermentation: '발효 리포트 · 원료 사용 확정',
   bottling: '병입 리포트 · 부자재 사용 확정',
   semi: '반제품 생산 · 원료 사용 확정',
-  shipping: '출고표 · 포장재 사용 확정'
+  shipping: '출고표 · 포장재 사용 확정',
+  shippingResave: '출고표 재저장 · 포장재 사용량 정정'
 };
 
 /**
  * target: { planId, source: 'fermentation' | 'bottling' | 'semi', reportId? }
- *       | { planId: 'shipping:날짜', source: 'shipping', chartDate } | null
+ *       | { planId: 'shipping:날짜', source: 'shipping', chartDate, mode? } | null
+ *   mode (출고표): 없음 = 확정 화면, 'resave' = 재저장 정정 화면(PR J),
+ *                  'auto' = 수불부를 아직 못 읽어 정정·확정·닫기 중 무엇을 할지 화면이 정한다
  */
 export default function UsageConfirmLauncher({ target, onClose }) {
   if (target?.source === 'shipping') return <ShippingUsageLauncher target={target} onClose={onClose} />;
@@ -44,7 +48,8 @@ function ShippingUsageLauncher({ target, onClose }) {
     [chart, pack.rules, pack.mappings]
   );
   if (!allowed || !plan) return null;
-  return (
+  const suggestPending = !pack.loaded && !pack.error;
+  const renderConfirm = () => (
     <UsageConfirmModal
       key={plan.id}
       isOpen
@@ -55,8 +60,22 @@ function ShippingUsageLauncher({ target, onClose }) {
       sourceId={chart.date}
       defaultDate={chart.date}
       suggest={suggest}
-      suggestPending={!pack.loaded && !pack.error}
+      suggestPending={suggestPending}
       title={TITLES.shipping}
+    />
+  );
+  if (target.mode !== 'resave' && target.mode !== 'auto') return renderConfirm();
+  return (
+    <ShippingResaveModal
+      key={`resave:${plan.id}:${target.seq || 0}`}
+      plan={plan}
+      chartDate={chart.date}
+      suggest={suggest}
+      suggestPending={suggestPending}
+      mode={target.mode}
+      renderConfirm={renderConfirm}
+      onClose={onClose}
+      title={TITLES.shippingResave}
     />
   );
 }

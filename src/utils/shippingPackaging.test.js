@@ -2,8 +2,10 @@ import {
   parseOrderType, orderNameKey, yogurtsPerUnitOf, orderYogurtCount, unmappedOrderNames, rowToMapping, mappingToRow,
   packableMaterials, usableBoxes, pickBoxes, boxPreview, validateBoxRule, buildBoxRule, boxRuleToForm,
   rowToBoxRule, boxRuleToRow, applyPendingBoxRules, suggestShippingUsage,
-  applyPendingMappings, validateMappings, buildMappings
+  applyPendingMappings, validateMappings, buildMappings,
+  shippingResaveChangedIds, liveUsageEntries, shippingResaveChanges, validateResave, buildResaveCorrection, RESAVE_REASON
 } from './shippingPackaging.js';
+import { usageStatus, lotBalances } from './materialLedger.js';
 import { parseRawOrderRows } from './orderParser.js';
 
 let totalPassed = 0;
@@ -195,6 +197,98 @@ console.log('\n[suggestShippingUsage]');
   assert(r.skipped.unmapped.length === 0, '연결된 상품명은 경고하지 않는다');
 }
 assert(suggestShippingUsage(null).lines.length === 0, '출고표가 없으면 빈 제안');
+
+// --- 출고표 재저장 정정 (PR J) ---
+{
+  const planId = 'shipping:2026-12-01';
+  const conf = (id, createdAt, lines, usageDate = '2026-12-01') => ({ id, planId, source: 'shipping', usageDate, createdAt, lines });
+  const confirmations = [conf('c1', '2026-12-01T10:00:00Z', [
+    { materialId: 'box-s', suggested: 4, quantity: 4, status: 'used' },
+    { materialId: 'box-m', suggested: 2, quantity: 3, status: 'used' }, // 작업자가 제안 2 → 3 으로 고쳐 확정
+    { materialId: 'pad', suggested: 6, quantity: 6, status: 'used' },
+    { materialId: 'box-l', suggested: 1, quantity: 0, status: 'no_lot' }
+  ])];
+  const status = usageStatus(planId, 'shipping', confirmations);
+  const suggestion = { lines: [
+    { materialId: 'box-s', name: '박스 S', unit: '개', suggested: 5 },
+    { materialId: 'box-m', name: '박스 M', unit: '개', suggested: 2 },
+    { materialId: 'box-l', name: '박스 L', unit: '개', suggested: 2 },
+    { materialId: 'tape2', name: '새 부자재', unit: '개', suggested: 1 }
+  ] };
+  const ids = shippingResaveChangedIds(status, suggestion);
+  assert(same(ids.slice().sort(), ['box-s', 'pad', 'tape2']), '재저장: 제안값이 바뀐 포장재만 (새로 생김·없어짐 포함, no_lot 줄 제외)');
+  assert(!ids.includes('box-m'), '재저장: 제안값이 그대로면 작업자가 고친 확정값은 건드리지 않는다');
+  assert(shippingResaveChangedIds(usageStatus(planId, 'shipping', []), suggestion).length === 0, '재저장: 확정 기록이 없으면 정정 대상 없음');
+  assert(shippingResaveChangedIds(status, { lines: [
+    { materialId: 'box-s', suggested: 4 }, { materialId: 'box-m', suggested: 2 }, { materialId: 'pad', suggested: 6 }
+  ] }).length === 0, '재저장: 제안값이 같으면 묻지 않는다');
+
+  // 다시 확정한 뒤에는 마지막 확정 줄과 비교한다
+  const later = [...confirmations, conf('c2', '2026-12-01T12:00:00Z', [{ materialId: 'box-s', suggested: 5, quantity: 5, status: 'used' }])];
+  assert(!shippingResaveChangedIds(usageStatus(planId, 'shipping', later), suggestion).includes('box-s'), '재저장: 마지막 확정의 제안값과 비교');
+
+  const lots = [
+    { id: 'L1', materialId: 'box-s', status: 'accepted', receivedDate: '2026-11-01', expiryDate: '2027-01-01', lotNo: 'S-1' },
+    { id: 'L2', materialId: 'box-s', status: 'accepted', receivedDate: '2026-11-01', expiryDate: '2027-06-01', lotNo: 'S-2' },
+    { id: 'P1', materialId: 'pad', status: 'accepted', receivedDate: '2026-11-01', expiryDate: '2027-06-01', lotNo: 'P-1' }
+  ];
+  const entries = [
+    { id: 'o1', materialId: 'box-s', lotId: 'L1', entryDate: '2026-11-01', kind: 'opening', quantity: 3 },
+    { id: 'o2', materialId: 'box-s', lotId: 'L2', entryDate: '2026-11-01', kind: 'opening', quantity: 10 },
+    { id: 'o3', materialId: 'pad', lotId: 'P1', entryDate: '2026-11-01', kind: 'opening', quantity: 20 },
+    { id: 'u1', materialId: 'box-s', lotId: 'L1', entryDate: '2026-12-01', kind: 'use', quantity: -3, source: 'shipping', planId },
+    { id: 'u2', materialId: 'box-s', lotId: 'L2', entryDate: '2026-12-01', kind: 'use', quantity: -1, source: 'shipping', planId },
+    { id: 'u3', materialId: 'pad', lotId: 'P1', entryDate: '2026-12-01', kind: 'use', quantity: -8, source: 'shipping', planId },
+    // 수동 정정: pad 8 → 6
+    { id: 'x3', materialId: 'pad', lotId: 'P1', entryDate: '2026-12-01', kind: 'correction', quantity: 8, correctsId: 'u3', source: 'shipping', planId },
+    { id: 'u4', materialId: 'pad', lotId: 'P1', entryDate: '2026-12-01', kind: 'use', quantity: -6, source: 'shipping', planId },
+    { id: 'other', materialId: 'box-s', lotId: 'L2', entryDate: '2026-12-01', kind: 'use', quantity: -2, source: 'shipping', planId: 'shipping:2026-12-02' }
+  ];
+  assert(same(liveUsageEntries(planId, 'shipping', entries).map(e => e.id), ['u1', 'u2', 'u4']), '재저장: 정정되지 않은 그 날짜 사용 기록만');
+
+  const changes = shippingResaveChanges(status, suggestion, { planId, entries, catalog });
+  const line = (id) => changes.lines.find(l => l.materialId === id);
+  assert(changes.usageDate === '2026-12-01', '재저장: 새 기록 일자 = 마지막 확정의 사용 일자');
+  assert(line('box-s').prevSuggested === 4 && line('box-s').recorded === 4 && line('box-s').newSuggested === 5, '재저장 줄: 이전 제안·지금 기록·새 제안');
+  assert(line('pad').recorded === 6 && line('pad').newSuggested === 0 && line('pad').name === '완충재', '재저장 줄: 수동 정정 뒤 기록 합계, 없어진 포장재는 새 제안 0 (이름은 단가표에서)');
+  assert(line('tape2').prevSuggested === 0 && Object.is(line('tape2').recorded, 0), '재저장 줄: 새로 생긴 포장재 (기록 0, -0 아님)');
+  assert(changes.lines.every(l => !l.blocker), '재저장 줄: 전송된 기록은 막지 않는다');
+  const pendingEntries = entries.map(e => (e.id === 'u1' ? { ...e, pending: true } : e));
+  assert(!!shippingResaveChanges(status, suggestion, { planId, entries: pendingEntries, catalog }).lines.find(l => l.materialId === 'box-s').blocker, '재저장 줄: 전송 대기 중인 기록이 있으면 막는다');
+
+  const form = { date: '2026-12-01', lines: [
+    { materialId: 'box-s', name: '박스 S', newSuggested: 5, qty: '5' },
+    { materialId: 'pad', name: '완충재', newSuggested: 0, qty: '0' },
+    { materialId: 'tape2', name: '새 부자재', newSuggested: 1, qty: '1' }
+  ] };
+  assert(validateResave(form, { canCorrect: true }).length === 0, '재저장 검사: 통과');
+  assert(validateResave(form, { canCorrect: false }).length === 1, '재저장 검사: 정정·조정 권한 필요');
+  assert(validateResave({ date: '2026-12-01', lines: [{ name: 'A', qty: '-1' }] }, { canCorrect: true }).length === 1, '재저장 검사: 음수 수량');
+  assert(validateResave({ date: '2026-12-01', lines: [{ name: 'A', qty: '1', blocker: '대기 중' }] }, { canCorrect: true }).length === 1, '재저장 검사: 전송 대기 기록');
+  assert(validateResave({ date: '2026-12-01', lines: [] }, { canCorrect: true }).length === 1, '재저장 검사: 바뀐 포장재 없음');
+
+  let n = 0;
+  const built = buildResaveCorrection(form, { planId, sourceId: '2026-12-01', entries, lots, newId: () => `n${++n}`, userId: 'me' });
+  const corr = built.entries.filter(e => e.kind === 'correction');
+  const uses = built.entries.filter(e => e.kind === 'use');
+  assert(same(corr.map(e => e.correctsId).sort(), ['u1', 'u2', 'u4']), '재저장 정정: 바뀐 포장재의 살아 있는 사용 기록을 모두 취소');
+  assert(corr.every(e => e.reason === RESAVE_REASON && e.planId === planId && e.source === 'shipping'), '재저장 정정: 사유 "출고표 재저장"');
+  assert(corr.find(e => e.correctsId === 'u1').quantity === 3 && corr.find(e => e.correctsId === 'u1').lotId === 'L1', '재저장 정정: 같은 로트에서 수량을 정확히 취소');
+  assert(same(uses.map(e => [e.lotId, e.quantity]), [['L1', -3], ['L2', -2]]), '재저장 새 기록: 취소분을 되돌린 잔량으로 유통기한 빠른 순 배정');
+  assert(uses.every(e => e.entryDate === '2026-12-01' && e.reason === RESAVE_REASON && e.sourceId === '2026-12-01'), '재저장 새 기록: 일자·사유·출처 id');
+  const bal = lotBalances([...entries, ...built.entries]);
+  assert(bal.get('L1') === 0 && bal.get('L2') === 6 && bal.get('P1') === 20, '재저장 뒤 잔량 = 새 수량만 쓴 것과 같음 (다른 날짜 기록은 그대로)');
+  const cl = (id) => built.confirmation.lines.find(l => l.materialId === id);
+  assert(built.confirmation.lines.length === 3 && built.confirmation.planId === planId, '재저장 확정 기록: 바뀐 포장재 줄만');
+  assert(cl('box-s').status === 'used' && cl('box-s').quantity === 5 && cl('box-s').suggested === 5, '재저장 확정 줄: 썼음 · 새 제안값');
+  assert(cl('pad').status === 'not_used' && cl('pad').quantity === 0, '재저장 확정 줄: 새 수량 0 은 안 씀');
+  assert(cl('tape2').status === 'no_lot', '재저장 확정 줄: 로트가 없으면 미확정으로 남김');
+  assert(built.results.find(r => r.materialId === 'box-s').cancelled === 4, '재저장 결과: 취소한 양');
+  // 확정 기록을 더하면 같은 제안값으로는 다시 묻지 않는다
+  const st2 = usageStatus(planId, 'shipping', [...confirmations, { ...built.confirmation, createdAt: '2026-12-01T13:00:00Z' }]);
+  assert(shippingResaveChangedIds(st2, suggestion).length === 0, '재저장 정정 뒤 같은 제안값이면 다시 묻지 않는다');
+  assert(st2.state === 'partial', '로트 없는 새 포장재는 일부 미확정으로 보인다');
+}
 
 console.log(`\n📊 shippingPackaging: ${totalPassed} passed, ${totalFailed} failed`);
 if (totalFailed > 0) process.exit(1);

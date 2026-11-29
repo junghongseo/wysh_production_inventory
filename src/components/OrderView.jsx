@@ -3,7 +3,7 @@ import { useWysh } from '../WyshContext';
 import { useAuth } from '../AuthContext';
 import { getLocalTodayStr } from '../utils/shippingChartUtils';
 import { shippingPlanId, usageStatus } from '../utils/materialLedger';
-import { unmappedOrderNames, buildMappings } from '../utils/shippingPackaging';
+import { unmappedOrderNames, buildMappings, suggestShippingUsage, shippingResaveChangedIds } from '../utils/shippingPackaging';
 import OrderUploadSection from './orders/OrderUploadSection';
 import DailyChartViewerSection from './orders/DailyChartViewerSection';
 import ShipmentAnalyticsSection from './orders/ShipmentAnalyticsSection';
@@ -13,7 +13,7 @@ import useShippingPackData from './ledger/useShippingPackData';
 import { useLedgerStatus } from './ledger/ledgerStatusStore';
 
 const OrderView = () => {
-  const { shippingCharts, saveShippingChart, deleteShippingChart, products } = useWysh();
+  const { shippingCharts, saveShippingChart, deleteShippingChart, products, materialCosts } = useWysh();
   const { can, user } = useAuth();
   // 출고 포장재 확정은 주문 + 수불부 권한자만 (설계 문서 5장). 이 탭에 들어왔으면 주문 권한은 있다.
   const canConfirmPacking = can('menu.ledger');
@@ -26,19 +26,26 @@ const OrderView = () => {
 
   // 3단계: 주문 상품명 연결표, 수불부 시작일·확정 기록
   const pack = useShippingPackData();
-  const ledger = useLedgerStatus(canConfirmPacking);
+  const ledger = useLedgerStatus(canConfirmPacking, can('recipes.cost') ? materialCosts : undefined);
   const [mappingPrompt, setMappingPrompt] = useState(null); // { names, chart, resolve }
   const [packingTarget, setPackingTarget] = useState(null);
 
-  // 저장 직후 포장재 확정 화면: 수불부 시작일 이후·오늘까지의 출고표이고 아직 다 확정하지 않았을 때
+  // 저장 직후 포장재 확정 화면: 수불부 시작일 이후·오늘까지의 출고표일 때
+  // - 아직 확정하지 않음 → 확정 화면
+  // - 확정한 날을 다시 저장해 포장재 제안값이 바뀜 → 재저장 정정 화면 (설계 문서 8장 PR J)
+  // - 바뀐 것이 없음 → 일부 미확정이면 확정 화면, 다 확정했으면 묻지 않는다
+  // 수불부·포장 규칙을 아직 못 읽었으면 화면이 읽은 뒤 정한다(mode 'auto').
   const openPackingConfirm = useCallback((chart) => {
     if (!canConfirmPacking || !chart?.date || chart.date > todayStr) return;
-    if (ledger.loaded) {
-      if (!ledger.startDate || chart.date < ledger.startDate) return;
-      if (usageStatus(shippingPlanId(chart.date), 'shipping', ledger.confirmations).state === 'done') return;
-    }
-    setPackingTarget({ planId: shippingPlanId(chart.date), source: 'shipping', chartDate: chart.date });
-  }, [canConfirmPacking, todayStr, ledger]);
+    const base = { planId: shippingPlanId(chart.date), source: 'shipping', chartDate: chart.date, seq: Date.now() };
+    if (!ledger.loaded || !pack.loaded) { setPackingTarget({ ...base, mode: 'auto' }); return; }
+    if (!ledger.startDate || chart.date < ledger.startDate) return;
+    const status = usageStatus(base.planId, 'shipping', ledger.confirmations);
+    if (status.state === 'none') { setPackingTarget(base); return; }
+    const suggestion = suggestShippingUsage(chart, { boxRules: pack.rules, mappings: pack.mappings, catalog: ledger.catalog });
+    if (shippingResaveChangedIds(status, suggestion).length > 0) { setPackingTarget({ ...base, mode: 'resave' }); return; }
+    if (status.state === 'partial') setPackingTarget(base);
+  }, [canConfirmPacking, todayStr, ledger, pack.loaded, pack.rules, pack.mappings]);
 
   const finishSave = useCallback((chart) => {
     saveShippingChart(chart);
