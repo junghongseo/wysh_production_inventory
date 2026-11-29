@@ -1,7 +1,7 @@
 import { supabase } from '../supabaseClient';
 import { recordPushFailure } from './pushTracker';
 import { isRetryableError } from '../utils/outboxQueue';
-import { resolveProductCategory } from '../utils/productCategory';
+import { mapRemoteProduct, mapRemotePlan } from '../utils/remoteMapping';
 
 // 작업자 기록 컬럼: 값이 있을 때만 보낸다 (과거 기록의 NULL 유지)
 const attributionColumns = (record) => {
@@ -206,102 +206,10 @@ export const fetchAllRemoteData = async ({ canReadRecipes = false } = {}) => {
 
   console.log("Supabase Fetch: Successfully pulled data from Cloud DB.");
 
-  const mappedProducts = remoteProducts.map(p => {
-    // 분류는 DB 의 category(없으면 is_flavor) 로만 정한다. 제품 이름으로 추측하지 않는다.
-    const { category: categoryVal, isFlavor: isFlavorVal, isSubIngredient: isSubIngredientVal } =
-      resolveProductCategory({ category: p.category, isFlavor: p.is_flavor, isSubIngredient: p.is_sub_ingredient });
-    const baseProdIdVal = p.base_product_id !== undefined ? p.base_product_id : null;
+  const mappedProducts = remoteProducts.map(p =>
+    mapRemoteProduct(p, recipesById.get(p.id) || null, { canReadRecipes }));
 
-    // 배합 필드: 권한 없음 → 비움, 있으면 product_recipes 값 (products 의 배합 컬럼은 2-B 이후 항상 비어 있다)
-    let recipe;
-    if (!canReadRecipes) {
-      recipe = { ingredients: [], recipeMemo: '', packaging: null, recipeHidden: true };
-    } else {
-      const r = recipesById.get(p.id);
-      const ingredients = r?.ingredients;
-      const packaging = r?.packaging;
-      recipe = {
-        ingredients: Array.isArray(ingredients) ? ingredients : [],
-        recipeMemo: r?.recipe_memo || '',
-        // packaging 이 없거나 미설정이면 null → 로컬 값 유지 (WyshContext 병합)
-        packaging: Array.isArray(packaging) ? packaging : null,
-        recipeHidden: false
-      };
-    }
-
-    return {
-      id: p.id,
-      name: p.name,
-      weight: p.weight,
-      yield: p.yield,
-      color: p.color,
-      ingredients: recipe.ingredients,
-      category: categoryVal,
-      isFlavor: isFlavorVal,
-      isSubIngredient: isSubIngredientVal,
-      baseProductId: baseProdIdVal,
-      recipeMemo: recipe.recipeMemo,
-      recipeHidden: recipe.recipeHidden,
-      salePrice: p.sale_price !== undefined && p.sale_price !== null ? parseFloat(p.sale_price) : null,
-      packaging: recipe.packaging,
-      shippingLimitDays: p.shipping_limit_days !== undefined && p.shipping_limit_days !== null ? p.shipping_limit_days : 7,
-      expiryDays: p.expiry_days !== undefined && p.expiry_days !== null ? p.expiry_days : 22,
-      defaultSterilizationTemp: p.default_sterilization_temp !== undefined && p.default_sterilization_temp !== null ? p.default_sterilization_temp : 85,
-      defaultSterilizationTime: p.default_sterilization_time !== undefined && p.default_sterilization_time !== null ? p.default_sterilization_time : 30,
-      defaultCoolingTemp: p.default_cooling_temp !== undefined && p.default_cooling_temp !== null ? p.default_cooling_temp : 40,
-      defaultInoculationTemp: p.default_inoculation_temp !== undefined && p.default_inoculation_temp !== null ? p.default_inoculation_temp : 42,
-      defaultHeatingTemp: p.default_heating_temp !== undefined && p.default_heating_temp !== null ? p.default_heating_temp : 43,
-      defaultHeaterTemp: p.default_heater_temp !== undefined && p.default_heater_temp !== null ? p.default_heater_temp : 44
-    };
-  });
-
-  const mappedPlans = remotePlans.map(p => {
-    const defaultItems = [
-      {
-        productId: p.product_id,
-        expectedOrderQty: p.expected_order_qty,
-        marketingQty: p.marketing_qty,
-        bufferQty: p.buffer_qty,
-        totalQty: p.total_qty,
-        bottlingDate: p.bottling_date,
-        shippingLimit: p.shipping_limit,
-        expiryDate: p.expiry_date
-      }
-    ];
-    const rawItems = p.items && Array.isArray(p.items) && p.items.length > 0 ? p.items : defaultItems;
-    const items = rawItems.map(it => ({
-      ...it,
-      bottlingDate: it.bottlingDate || p.bottling_date,
-      shippingLimit: it.shippingLimit || p.shipping_limit,
-      expiryDate: it.expiryDate || p.expiry_date
-    }));
-
-    const primaryItem = items[0] || {};
-
-    return {
-      id: p.id,
-      name: p.name,
-      planType: p.plan_type || 'yogurt',
-      subProductId: p.sub_product_id || null,
-      targetYogurtProductId: p.target_yogurt_product_id || null,
-      targetYogurtQty: p.target_yogurt_qty || 0,
-      productId: p.product_id,
-      startDate: p.start_date,
-      bottlingDate: primaryItem.bottlingDate || p.bottling_date,
-      shippingLimit: primaryItem.shippingLimit || p.shipping_limit,
-      expiryDate: primaryItem.expiryDate || p.expiry_date,
-      expectedOrderQty: p.expected_order_qty,
-      marketingQty: p.marketing_qty,
-      bufferQty: p.buffer_qty,
-      totalQty: p.total_qty,
-      fermenterType: p.fermenter_type,
-      totalVolumeL: parseFloat(p.total_volume_l) || 0,
-      memo: p.memo || '',
-      items,
-      createdBy: p.created_by || null,
-      updatedBy: p.updated_by || null
-    };
-  });
+  const mappedPlans = remotePlans.map(mapRemotePlan);
 
   const mappedInventory = remoteInventory.map(i => ({
     planId: i.plan_id,
@@ -781,4 +689,28 @@ export const fetchMaterialUsagePlanIds = async () => {
     throw error;
   }
   return new Set((data || []).map(r => r.plan_id));
+};
+
+/**
+ * 원료 사용 제안값을 서버(Edge Function material-usage-suggest)에서 받는다.
+ * 배합 데이터를 받지 못하는 수불부 권한자용. 응답에는 원료별 합계만 있다 (설계 문서 7장).
+ * @returns {Promise<{ data?: { lines, skipped }, error?: string, code?: string }>}
+ *   code: 'report_not_found'(방금 제출한 리포트가 아직 서버에 없음 — 잠시 뒤 다시) 등
+ */
+export const fetchUsageSuggestion = async ({ source, planId, reportId }) => {
+  if (!supabase) return { error: 'Supabase 설정이 없습니다.', code: 'no_client' };
+  try {
+    const { data, error } = await supabase.functions.invoke('material-usage-suggest', {
+      body: { source, planId, reportId }
+    });
+    if (error) {
+      let body = null;
+      try { body = await error?.context?.json?.(); } catch { /* 본문 없음 */ }
+      return { error: body?.error || error.message || '요청에 실패했습니다.', code: body?.code || 'request_failed' };
+    }
+    if (!data || !Array.isArray(data.lines)) return { error: '서버 응답 형식이 올바르지 않습니다.', code: 'bad_response' };
+    return { data };
+  } catch (e) {
+    return { error: e?.message || '요청에 실패했습니다.', code: 'request_failed' };
+  }
 };

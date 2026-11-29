@@ -15,7 +15,8 @@ import PhGauge from './reports/PhGauge';
 import { REPORT_TYPE_NAMES } from './reports/reportTypeLabels';
 import UsageConfirmModal from './ledger/UsageConfirmModal';
 import { suggestFermentationUsage } from '../utils/materialLedger';
-import { canConfirmMaterialUsage } from '../utils/permissions';
+import { usageSuggestSource } from '../utils/permissions';
+import { fetchUsageSuggestion } from '../services/supabaseService';
 import {
   getAvailablePlans,
   getAvailableSensoryTargets,
@@ -31,8 +32,10 @@ const ReportsView = () => {
   const { plans, products, reports, addReport, updateReport, deleteReport, updateActualQty } = useWysh();
   const { can, profile } = useAuth();
   const canConfirmAll = can('reports.confirm');
-  // 원료 수불부: 발효 리포트 제출 뒤 원료 사용량 확정 (수불부 권한 + 배합 데이터. 제안값을 배합으로 계산)
-  const canConfirmUsage = canConfirmMaterialUsage(profile);
+  // 원료 수불부: 발효 리포트 제출 뒤 원료 사용량 확정 (수불부 권한).
+  // 제안값은 배합 데이터가 있으면 앱에서, 없으면 서버가 원료별 합계만 계산한다 (설계 문서 7장).
+  const suggestSource = usageSuggestSource(profile);
+  const canConfirmUsage = suggestSource !== null;
   const [usageTarget, setUsageTarget] = useState(null); // { planId, reportId }
   const myName = profile?.display_name || '';
 
@@ -681,6 +684,12 @@ const ReportsView = () => {
     (catalog) => suggestFermentationUsage(usageTargetPlan, products, catalog),
     [usageTargetPlan, products]
   );
+  const usageTargetPlanId = usageTarget?.planId;
+  const usageTargetReportId = usageTarget?.reportId;
+  const fetchServerSuggestion = useCallback(
+    () => fetchUsageSuggestion({ source: 'fermentation', planId: usageTargetPlanId, reportId: usageTargetReportId }),
+    [usageTargetPlanId, usageTargetReportId]
+  );
 
   // Filtered reports list
   const filteredReports = useMemo(() => {
@@ -951,7 +960,8 @@ const ReportsView = () => {
         planLabel={usageTargetPlan?.name}
         source="fermentation"
         sourceId={usageTarget?.reportId}
-        suggest={suggestUsage}
+        suggest={suggestSource === 'local' ? suggestUsage : null}
+        fetchSuggestion={suggestSource === 'server' ? fetchServerSuggestion : null}
         title="발효 리포트 · 원료 사용 확정"
       />
     </div>

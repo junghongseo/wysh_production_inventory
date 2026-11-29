@@ -58,10 +58,16 @@ export const can = (profile, permission) => {
 export const canReadRecipeData = (profile) =>
   can(profile, 'calendar.recipe') || can(profile, 'menu.recipes') || can(profile, 'calendar.plans');
 
-// 원료 사용량 확정(수불부 2단계): 수불부 권한 + 배합 데이터. 제안값을 배합 비율로 계산하므로
-// 배합을 받지 못하는 사용자는 확정 화면을 쓸 수 없다 (설계 문서 7장).
-export const canConfirmMaterialUsage = (profile) =>
-  can(profile, 'menu.ledger') && canReadRecipeData(profile);
+// 원료 사용량 확정(수불부 2단계): 수불부 권한이면 된다 (설계 문서 7장).
+// 제안값은 배합 데이터를 받는 사람은 앱에서 계산하고, 받지 못하는 사람은 서버(Edge Function
+// material-usage-suggest)가 원료별 합계만 계산해 준다 (usageSuggestSource).
+export const canConfirmMaterialUsage = (profile) => can(profile, 'menu.ledger');
+
+// 사용량 제안값을 어디서 계산하는지: 'local'(앱, 배합 데이터 있음) | 'server'(Edge Function) | null(확정 권한 없음)
+export const usageSuggestSource = (profile) => {
+  if (!canConfirmMaterialUsage(profile)) return null;
+  return canReadRecipeData(profile) ? 'local' : 'server';
+};
 
 // 탭 순서는 내비게이션 순서와 같다. team-view 는 관리자 전용.
 export const TAB_PERMISSIONS = {
