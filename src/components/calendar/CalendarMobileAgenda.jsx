@@ -18,7 +18,8 @@ const CalendarMobileAgenda = ({
   canEditNotes,
   onSelectPlan,
   onOpenNote,
-  onRegister
+  onRegister,
+  usageStateOf = null // 반제품 계획의 원료 사용량 미확정 상태 ('none' | 'partial' | null)
 }) => {
   const firstDate = days[0]?.dateStr;
 
@@ -48,7 +49,9 @@ const CalendarMobileAgenda = ({
             <div className="mobile-agenda-empty">일정 없음</div>
           )}
 
-          {events.map(evt => (
+          {events.map(evt => {
+            const usageState = usageStateOf ? usageStateOf(evt.plan) : null;
+            return (
             <button
               key={evt.plan.id}
               type="button"
@@ -57,12 +60,20 @@ const CalendarMobileAgenda = ({
             >
               <span className={`calendar-event event-color-${evt.color} ${evt.dayClass} mobile-agenda-swatch`} aria-hidden="true" />
               <span className="mobile-agenda-event-text">
-                <strong>{evt.dayLabel}</strong>
+                <strong>
+                  {evt.dayLabel}
+                  {usageState && (
+                    <span style={{ marginLeft: '6px', fontSize: '0.7rem', fontWeight: 700, color: '#b91c1c', background: 'rgba(239, 68, 68, 0.12)', padding: '1px 6px', borderRadius: '6px', whiteSpace: 'nowrap' }}>
+                      {usageState === 'partial' ? '원료 일부 미확정' : '원료 미확정'}
+                    </span>
+                  )}
+                </strong>
                 <span>{evt.plan.name}{evt.prodName && !evt.dayLabel.includes(evt.prodName) ? ` · ${evt.prodName}` : ''}</span>
               </span>
               <span className="mobile-agenda-chevron" aria-hidden="true">›</span>
             </button>
-          ))}
+            );
+          })}
 
           {note && (
             <button type="button" className="mobile-agenda-note" onClick={() => onOpenNote(dateStr, note)}>

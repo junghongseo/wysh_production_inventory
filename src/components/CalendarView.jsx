@@ -506,7 +506,7 @@ const CalendarView = ({
               <span className="chip-emoji">🍞 </span>반제품 생산 ({currentMonthPlans.filter(p => p.planType === 'sub_ingredient').length})
               {(() => {
                 const n = currentMonthPlans.filter(p => p.planType === 'sub_ingredient' && semiUsageState(p.id)).length;
-                return n > 0 ? <span title="원료 사용량을 확정하지 않은 반제품 계획" style={{ marginLeft: '4px', background: '#ef4444', color: '#fff', borderRadius: '10px', padding: '1px 6px', fontSize: '0.68rem', fontWeight: 700 }}>원료 미확정 {n}</span> : null;
+                return n > 0 ? <span title="원료 사용량을 확정하지 않은 반제품 계획" style={{ marginLeft: '4px', background: '#ef4444', color: '#fff', borderRadius: '10px', padding: '1px 6px', fontSize: '0.68rem', fontWeight: 700, whiteSpace: 'nowrap' }}>미확정 {n}</span> : null;
               })()}
             </button>
           </div>
@@ -670,6 +670,7 @@ const CalendarView = ({
           }}
           onOpenNote={onOpenNoteModal}
           onRegister={() => onOpenRegisterModal(selectedDate)}
+          usageStateOf={(plan) => (plan.planType === 'sub_ingredient' ? semiUsageState(plan.id) : null)}
         />
       )}
 
