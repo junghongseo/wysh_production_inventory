@@ -16,6 +16,7 @@ import { getProductUsage } from './utils/productUsage';
 import { fetchMaterialUsagePlanIds } from './services/supabaseService';
 import { getOutbox } from './services/outbox';
 import { plansWithUsage } from './utils/materialLedger';
+import { usePendingUsages } from './components/ledger/ledgerStatusStore';
 import MemoModal from './components/modals/MemoModal';
 import CalendarNoteModal from './components/modals/CalendarNoteModal';
 import AppSettingsModal from './components/modals/AppSettingsModal';
@@ -49,6 +50,8 @@ const App = () => {
   const [activeTab, setActiveTab] = useState(() => defaultTab || 'calendar-view');
   // 수불부 ↔ 단가표 바로 이동: 레시피 탭을 열 때 처음 보여 줄 하위 탭
   const [recipesSubTab, setRecipesSubTab] = useState('recipe');
+  // 리포트 → 수불부 "기록 조회·정정" 바로 이동 (사용량 재확인 안내): { subTab, planId }
+  const [ledgerFocus, setLedgerFocus] = useState(null);
 
   // WYSH B&W Theme state (default: 'wysh-bw')
   const [theme, setTheme] = useState(() => localStorage.getItem('wysh-theme') || 'wysh-bw');
@@ -58,11 +61,12 @@ const App = () => {
     localStorage.setItem('wysh-theme', theme);
   }, [theme]);
 
-  // 미확인 배지: 권한에 맞는 항목만 센다
+  // 미확인 배지: 권한에 맞는 항목만 센다 (원료 사용량 미확정은 수불부 권한자만)
+  const { count: pendingUsageCount } = usePendingUsages(canViewTab(profile, 'ledger-view'));
   const unconfirmedCount = React.useMemo(() => {
     if (!reports) return 0;
-    return countUnconfirmedReports(profile, reports) + countUnverifiedOutflows(profile, inventory || []);
-  }, [reports, inventory, profile]);
+    return countUnconfirmedReports(profile, reports) + countUnverifiedOutflows(profile, inventory || []) + pendingUsageCount;
+  }, [reports, inventory, profile, pendingUsageCount]);
 
   // Update PWA App Badge when unconfirmed reports or inventory change
   React.useEffect(() => {
@@ -443,6 +447,7 @@ const App = () => {
         <Navbar activeTab={activeTab} setActiveTab={(tab) => {
           setActiveTab(tab);
           setRecipesSubTab('recipe');
+          setLedgerFocus(null);
           if (tab === 'recipes-view' && !selectedProduct) {
             setSelectedProduct(null);
           }
@@ -482,7 +487,9 @@ const App = () => {
 
         <section className={`tab-content ${activeTab === 'reports-view' ? 'active' : ''}`} id="reports-view">
           {activeTab === 'reports-view' && (
-            <ReportsView />
+            <ReportsView
+              onOpenLedgerEntries={canViewTab(profile, 'ledger-view') ? (planId) => { setLedgerFocus({ subTab: 'entries', planId }); setActiveTab('ledger-view'); } : null}
+            />
           )}
         </section>
 
@@ -509,6 +516,7 @@ const App = () => {
         <section className={`tab-content ${activeTab === 'ledger-view' ? 'active' : ''}`} id="ledger-view">
           {activeTab === 'ledger-view' && (
             <LedgerView
+              focus={ledgerFocus}
               onOpenPriceTable={canViewTab(profile, 'recipes-view') ? () => { setRecipesSubTab('material_costs'); setActiveTab('recipes-view'); } : null}
             />
           )}

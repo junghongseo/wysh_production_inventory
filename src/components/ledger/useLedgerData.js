@@ -6,6 +6,7 @@ import {
   fetchMaterialUsageConfirmations
 } from '../../services/supabaseService';
 import { enqueueSave, getOutbox, subscribeOutbox } from '../../services/outbox';
+import { publishLedgerSnapshot } from './ledgerStatusStore';
 import {
   mapCatalogRow, rowToLot, rowToEntry, rowToLotPrice, rowToConfirmation, applyPendingLedger, LEDGER_OUTBOX_KINDS
 } from '../../utils/materialLedger';
@@ -44,13 +45,16 @@ export default function useLedgerData({ canSeePrices }) {
         fetchMaterialUsageConfirmations()
       ]);
       if (seq !== loadSeq.current) return;
-      setServer({
+      const next = {
         catalog: catalog.map(mapCatalogRow),
         lots: lots.map(rowToLot),
         entries: entries.map(rowToEntry),
         prices: prices.map(rowToLotPrice),
         confirmations: confirmations.map(rowToConfirmation)
-      });
+      };
+      setServer(next);
+      // 탭 배지·미확정 표시도 방금 읽은 값으로 바로 바꾼다
+      publishLedgerSnapshot(next);
       // 서버에 들어갔거나 버려진(대기열에 없는) 항목은 더 덮어 보이지 않는다
       const pendingKeys = new Set(ledgerQueue().map(e => e.key));
       setLocal(prev => prev.filter(x => pendingKeys.has(x.key)));

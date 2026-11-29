@@ -121,7 +121,8 @@ const SensorySummary = ({ details }) => (
 );
 
 // 리포트 이력 카드 1건
-const ReportHistoryItem = ({ rep, isSelected, planName, productColor, canConfirmAll, onSelect, onConfirm, onDelete, onConfirmUsage }) => {
+// usageState: 원료 사용량 확정 상태 — 'none' 미확정 · 'partial' 일부 미확정(로트 없음) · null 표시 안 함 (확정됨, 대상 아님, 권한 없음)
+const ReportHistoryItem = ({ rep, isSelected, planName, productColor, canConfirmAll, onSelect, onConfirm, onDelete, onConfirmUsage, usageState = null }) => {
   const { profilesById } = useAuth();
   // 실제로 입력한 계정 (과거 기록은 없음 → 확인자 텍스트만 표시)
   const enteredBy = rep.createdBy ? profilesById[rep.createdBy]?.display_name || null : null;
@@ -174,6 +175,14 @@ const ReportHistoryItem = ({ rep, isSelected, planName, productColor, canConfirm
           ) : (
             <span style={{ fontSize: '0.72rem', background: 'rgba(245, 158, 11, 0.2)', color: '#b45309', padding: '2px 7px', borderRadius: '6px', fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>
               ⚠️ 미확인
+            </span>
+          )}
+          {usageState && (
+            <span
+              title={usageState === 'partial' ? '로트가 없어 확정하지 못한 원료가 남았습니다' : '원료 사용량을 아직 확정하지 않았습니다'}
+              style={{ fontSize: '0.72rem', background: 'rgba(239, 68, 68, 0.12)', color: '#b91c1c', padding: '2px 7px', borderRadius: '6px', fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}
+            >
+              {usageState === 'partial' ? '원료 일부 미확정' : '원료 미확정'}
             </span>
           )}
         </div>

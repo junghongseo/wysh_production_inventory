@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useWysh } from '../WyshContext';
 import { useAuth } from '../AuthContext';
 import AgitatorConfirmModal from './modals/AgitatorConfirmModal';
@@ -13,10 +13,11 @@ import ReportPlanSelect from './reports/ReportPlanSelect';
 import ReportViewStyles from './reports/ReportViewStyles';
 import PhGauge from './reports/PhGauge';
 import { REPORT_TYPE_NAMES } from './reports/reportTypeLabels';
-import UsageConfirmModal from './ledger/UsageConfirmModal';
-import { suggestUsageFor } from '../utils/materialLedger';
+import UsageConfirmLauncher from './ledger/UsageConfirmLauncher';
+import UsageRecheckNotice from './ledger/UsageRecheckNotice';
+import { usePendingUsages } from './ledger/ledgerStatusStore';
+import { usageRecheckNeeded } from '../utils/materialLedger';
 import { usageSuggestSource } from '../utils/permissions';
-import { fetchUsageSuggestion } from '../services/supabaseService';
 import {
   getAvailablePlans,
   getAvailableSensoryTargets,
@@ -28,7 +29,7 @@ import {
   applyBottlingStockToInventory
 } from '../utils/reportCalculations';
 
-const ReportsView = () => {
+const ReportsView = ({ onOpenLedgerEntries = null }) => {
   const { plans, products, reports, addReport, updateReport, deleteReport, updateActualQty } = useWysh();
   const { can, profile } = useAuth();
   const canConfirmAll = can('reports.confirm');
@@ -37,6 +38,11 @@ const ReportsView = () => {
   const suggestSource = usageSuggestSource(profile);
   const canConfirmUsage = suggestSource !== null;
   const [usageTarget, setUsageTarget] = useState(null); // { planId, reportId, source: 'fermentation' | 'bottling' }
+  // 미확정 표시·배지, 확정 후 리포트 수정 시 재확인 안내 (설계 문서 8장 PR G)
+  const pendingUsage = usePendingUsages(canConfirmUsage);
+  const [recheck, setRecheck] = useState(null); // { planId, source }
+  const needsUsageRecheck = (before, after) =>
+    canConfirmUsage && usageRecheckNeeded(before, after, { plans, confirmations: pendingUsage.confirmations });
   const myName = profile?.display_name || '';
 
   const lastInitializedPlanIdRef = useRef(null);
@@ -512,6 +518,7 @@ const ReportsView = () => {
         }
 
         alert('병입 리포트가 성공적으로 수정되었습니다.');
+        if (needsUsageRecheck(existing, updatedReport)) setRecheck({ planId: updatedReport.planId, source: 'bottling' });
       } else {
         const created = addReport(reportData);
         alert('병입 리포트가 성공적으로 등록되었습니다. (관리자 승인 대기 상태)');
@@ -616,11 +623,13 @@ const ReportsView = () => {
 
     if (isEditing && selectedReportId) {
       const existing = reports.find(r => r.id === selectedReportId);
-      updateReport({
+      const updatedReport = {
         ...existing,
         ...reportData
-      });
+      };
+      updateReport(updatedReport);
       alert('발효 리포트가 안전하게 수정되었습니다.');
+      if (needsUsageRecheck(existing, updatedReport)) setRecheck({ planId: updatedReport.planId, source: 'fermentation' });
     } else {
       const created = addReport(reportData);
       alert('발효 리포트가 안전하게 등록되었습니다.');
@@ -676,27 +685,6 @@ const ReportsView = () => {
     }
   };
 
-  // 원료 사용 확정 대상 계획과 제안값 (발효: 생산계획 배합 계산값, 병입: 병입 수량 × 제품 부자재 구성)
-  const usageTargetPlan = useMemo(
-    () => (usageTarget ? plans.find(p => p.id === usageTarget.planId) || null : null),
-    [usageTarget, plans]
-  );
-  const usageTargetPlanId = usageTarget?.planId;
-  const usageTargetReportId = usageTarget?.reportId;
-  const usageSource = usageTarget?.source || 'fermentation';
-  const usageTargetReport = useMemo(
-    () => (usageTargetReportId ? reports.find(r => r.id === usageTargetReportId) || null : null),
-    [usageTargetReportId, reports]
-  );
-  const suggestUsage = useCallback(
-    (catalog) => suggestUsageFor(usageSource, { plan: usageTargetPlan, report: usageTargetReport, products, catalog }),
-    [usageSource, usageTargetPlan, usageTargetReport, products]
-  );
-  const fetchServerSuggestion = useCallback(
-    () => fetchUsageSuggestion({ source: usageSource, planId: usageTargetPlanId, reportId: usageTargetReportId }),
-    [usageSource, usageTargetPlanId, usageTargetReportId]
-  );
-
   // Filtered reports list
   const filteredReports = useMemo(() => {
     return reports
@@ -725,6 +713,7 @@ const ReportsView = () => {
         onSelect={handleSelectReportType}
         reports={reports}
         canConfirmAll={canConfirmAll}
+        usagePendingBySource={canConfirmUsage && pendingUsage.loaded ? pendingUsage.bySource : null}
       />
 
       {/* Mobile-only sub-tab selector (신규 작성 / 이력 보기) */}
@@ -752,6 +741,7 @@ const ReportsView = () => {
           onConfirm={handleConfirmReport}
           onDelete={handleDelete}
           onConfirmUsage={canConfirmUsage ? (rep) => setUsageTarget({ planId: rep.planId, reportId: rep.id, source: rep.type }) : null}
+          usageStateOf={canConfirmUsage ? (rep) => pendingUsage.stateByKey.get(`${rep.planId}:${rep.type}`) || null : null}
         />
 
         {/* Right: Report Form */}
@@ -959,18 +949,13 @@ const ReportsView = () => {
         }}
       />
 
-      <UsageConfirmModal
-        key={`${usageSource}:${usageTargetReportId || ''}`}
-        isOpen={!!usageTargetPlan}
-        onClose={() => setUsageTarget(null)}
-        plan={usageTargetPlan}
-        planLabel={usageTargetPlan?.name}
-        source={usageSource}
-        sourceId={usageTarget?.reportId}
-        defaultDate={usageSource === 'bottling' ? usageTargetPlan?.bottlingDate : undefined}
-        suggest={suggestSource === 'local' ? suggestUsage : null}
-        fetchSuggestion={suggestSource === 'server' ? fetchServerSuggestion : null}
-        title={usageSource === 'bottling' ? '병입 리포트 · 부자재 사용 확정' : '발효 리포트 · 원료 사용 확정'}
+      <UsageConfirmLauncher target={usageTarget} onClose={() => setUsageTarget(null)} />
+
+      <UsageRecheckNotice
+        target={recheck}
+        planLabel={recheck ? plans.find(p => p.id === recheck.planId)?.name : ''}
+        onOpenEntries={onOpenLedgerEntries ? () => { const id = recheck.planId; setRecheck(null); onOpenLedgerEntries(id); } : null}
+        onClose={() => setRecheck(null)}
       />
     </div>
   );

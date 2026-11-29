@@ -315,6 +315,12 @@
         font-size: 11px !important;
     }
 
+    /* 배지가 둘이면(수불부: 미확정 + 알림) 두 번째는 아이콘 왼쪽 위 */
+    html .app-nav .nav-badge + .nav-badge {
+        left: auto;
+        right: calc(50% + 6px);
+    }
+
     html .app-nav .nav-badge-prefix {
         display: none;
     }

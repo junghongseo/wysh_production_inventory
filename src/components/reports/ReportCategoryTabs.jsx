@@ -25,13 +25,15 @@ const badgeStyle = {
   whiteSpace: 'nowrap'
 };
 
-const ReportCategoryTabs = ({ activeReportType, onSelect, reports, canConfirmAll }) => (
+// usagePendingBySource: 원료 사용량 미확정 수 { fermentation, bottling } (수불부 권한자만, 아니면 null)
+const ReportCategoryTabs = ({ activeReportType, onSelect, reports, canConfirmAll, usagePendingBySource = null }) => (
   <div className="glass-card" style={{ padding: '16px' }}>
     <div className="report-category-grid" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
       {CATEGORIES.map(({ type, label, adminOnlyBadge }) => {
         const isActive = activeReportType === type;
         const unconfirmedCount = reports.filter(r => r.type === type && !r.confirmed).length;
         const showBadge = (!adminOnlyBadge || canConfirmAll) && unconfirmedCount > 0;
+        const usagePending = usagePendingBySource?.[type] || 0;
 
         return (
           <button
@@ -60,6 +62,11 @@ const ReportCategoryTabs = ({ activeReportType, onSelect, reports, canConfirmAll
             {showBadge && (
               <span style={badgeStyle}>
                 미확인 {unconfirmedCount}
+              </span>
+            )}
+            {usagePending > 0 && (
+              <span style={badgeStyle} title="원료 사용량을 확정하지 않은 생산계획">
+                원료 미확정 {usagePending}
               </span>
             )}
           </button>

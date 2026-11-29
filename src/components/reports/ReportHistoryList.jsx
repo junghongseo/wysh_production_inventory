@@ -17,7 +17,8 @@ const ReportHistoryList = ({
   onSelect,
   onConfirm,
   onDelete,
-  onConfirmUsage
+  onConfirmUsage,
+  usageStateOf
 }) => {
   const getPlanName = (planId) => {
     const plan = plans.find(p => p.id === planId);
@@ -62,6 +63,7 @@ const ReportHistoryList = ({
               onConfirm={onConfirm}
               onDelete={onDelete}
               onConfirmUsage={onConfirmUsage && USAGE_REPORT_TYPES.includes(rep.type) ? onConfirmUsage : null}
+              usageState={usageStateOf && USAGE_REPORT_TYPES.includes(rep.type) ? usageStateOf(rep) : null}
             />
           ))
         )}

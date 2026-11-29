@@ -1,13 +1,14 @@
 // 원료 수불부 탭 (docs/material-ledger-design.md). 1단계: 재고 현황·알림, 입고, 기초 재고, 실사 조정, 기록 조회·정정,
-// 월간 수불부(인쇄·엑셀), 원료 설정.
+// 월간 수불부(인쇄·엑셀), 원료 설정. 2단계: 사용량 미확정 목록(바로 확정), 실사 필요(잔량 음수 로트).
 // 원료 목록은 rpc('material_catalog')(단가 없음). 입고 단가와 원료 설정은 원가 권한자만 본다.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useAuth } from '../AuthContext';
 import { useWysh } from '../WyshContext';
 import { getTodayStr } from '../utils/date';
-import { ledgerMaterials, ledgerStartDate, mergeCatalogSettings, ledgerAlerts, stocktakeReminder } from '../utils/materialLedger';
+import { ledgerMaterials, ledgerStartDate, mergeCatalogSettings, ledgerAlerts, stocktakeReminder, pendingUsages } from '../utils/materialLedger';
 import useLedgerData from './ledger/useLedgerData';
-import { publishLedgerAlertCount } from './ledger/useLedgerAlertCount';
+import PendingUsageList from './ledger/PendingUsageList';
+import UsageConfirmLauncher from './ledger/UsageConfirmLauncher';
 import StockList from './ledger/StockList';
 import ReceiptForm from './ledger/ReceiptForm';
 import OpeningForm from './ledger/OpeningForm';
@@ -18,15 +19,17 @@ import MaterialSettings from './ledger/MaterialSettings';
 import LedgerAlerts from './ledger/LedgerAlerts';
 import { Badge, hintStyle } from './ledger/ledgerUi';
 
-export default function LedgerView({ onOpenPriceTable }) {
+// focus: 다른 화면에서 바로 열 때 { subTab, planId } (예: 리포트 수정 후 재확인 → 기록 조회·정정, 그 계획의 기록만)
+export default function LedgerView({ onOpenPriceTable, focus = null }) {
   const { can, user, profiles, profilesById } = useAuth();
-  const { materialCosts, updateMaterialCost } = useWysh();
+  const { materialCosts, updateMaterialCost, plans, reports } = useWysh();
   const canSeePrices = can('recipes.cost');
   const canAdjust = can('ledger.adjust');
   const myId = user?.id || null;
 
-  const { catalog: serverCatalog, lots, entries, prices, loading, error, reload, save, pendingCount } = useLedgerData({ canSeePrices });
-  const [subTab, setSubTab] = useState('stock');
+  const { catalog: serverCatalog, lots, entries, prices, confirmations, loading, error, reload, save, pendingCount } = useLedgerData({ canSeePrices });
+  const [subTab, setSubTab] = useState(() => focus?.subTab || 'stock');
+  const [usageTarget, setUsageTarget] = useState(null);
   const [showInactive, setShowInactive] = useState(false);
   const [openMaterialId, setOpenMaterialId] = useState(null);
 
@@ -44,10 +47,12 @@ export default function LedgerView({ onOpenPriceTable }) {
   const today = getTodayStr();
   const alerts = useMemo(() => ledgerAlerts(activeMaterials, lots, entries, today), [activeMaterials, lots, entries, today]);
   const reminder = useMemo(() => stocktakeReminder(entries, today), [entries, today]);
-
-  useEffect(() => {
-    if (!loading && !error) publishLedgerAlertCount(alerts.count);
-  }, [alerts.count, loading, error]);
+  // 사용량 미확정 (탭 배지는 공용 저장소 ledgerStatusStore 가 같은 규칙으로 센다)
+  const pendingUsage = useMemo(
+    () => (loading && serverCatalog.length === 0 ? [] : pendingUsages({ plans, reports, confirmations, startDate, today })),
+    [loading, serverCatalog.length, plans, reports, confirmations, startDate, today]
+  );
+  const focusPlan = focus?.planId ? plans.find(p => p.id === focus.planId) || { id: focus.planId, name: '' } : null;
 
   // 입고 단가가 단가표와 다를 때 사용자가 "바꾸기"를 고르면 단가표를 고친다 (단가표 저장은 기존 경로)
   const handleUpdatePriceTable = useCallback((priceRow, price) => {
@@ -59,7 +64,7 @@ export default function LedgerView({ onOpenPriceTable }) {
   }, [updateMaterialCost]);
 
   const tabs = [
-    { key: 'stock', label: '재고 현황', badge: alerts.count },
+    { key: 'stock', label: '재고 현황', badge: alerts.count, pendingBadge: pendingUsage.length },
     { key: 'receipt', label: '입고 등록' },
     ...(canAdjust ? [{ key: 'opening', label: '기초 재고' }, { key: 'stocktake', label: '실사 조정', badge: reminder.due ? '!' : 0 }] : []),
     { key: 'entries', label: canAdjust ? '기록 조회·정정' : '기록 조회' },
@@ -101,6 +106,7 @@ export default function LedgerView({ onOpenPriceTable }) {
             }}
           >
             {t.label}
+            {t.pendingBadge ? <Badge tone="danger" title="사용량 미확정">미확정 {t.pendingBadge}</Badge> : null}
             {t.badge ? <Badge tone="warn">{t.badge}</Badge> : null}
           </button>
         ))}
@@ -114,6 +120,7 @@ export default function LedgerView({ onOpenPriceTable }) {
 
       {subTab === 'stock' && (
         <>
+          <PendingUsageList list={pendingUsage} onConfirm={setUsageTarget} />
           <LedgerAlerts
             alerts={alerts}
             reminder={reminder}
@@ -169,6 +176,7 @@ export default function LedgerView({ onOpenPriceTable }) {
           canAdjust={canAdjust}
           myId={myId}
           onSave={save}
+          focusPlan={focusPlan}
         />
       )}
       {subTab === 'monthly' && (
@@ -177,6 +185,7 @@ export default function LedgerView({ onOpenPriceTable }) {
       {subTab === 'settings' && canSeePrices && (
         <MaterialSettings catalog={catalog} priceTable={materialCosts} lots={lots} onSave={handleSaveSettings} />
       )}
+      <UsageConfirmLauncher target={usageTarget} onClose={() => setUsageTarget(null)} />
     </div>
   );
 }

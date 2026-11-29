@@ -274,9 +274,10 @@ export const runningBalances = (entries = []) => {
 };
 
 /** 기간(양 끝 포함)·원료로 기록을 고른다. 비어 있는 조건은 제한 없음 */
-export const entriesInPeriod = (entries = [], { from = '', to = '', materialId = '' } = {}) =>
+export const entriesInPeriod = (entries = [], { from = '', to = '', materialId = '', planId = '' } = {}) =>
   entries
-    .filter(e => (!from || e.entryDate >= from) && (!to || e.entryDate <= to) && (!materialId || e.materialId === materialId))
+    .filter(e => (!from || e.entryDate >= from) && (!to || e.entryDate <= to) && (!materialId || e.materialId === materialId)
+      && (!planId || e.planId === planId))
     .sort(compareEntries);
 
 // --- 시작일 -----------------------------------------------------------------------
@@ -733,7 +734,7 @@ export const stocktakeReminder = (entries = [], today = '', intervalDays = STOCK
 // --- 알림 -----------------------------------------------------------------------
 
 /**
- * 안전 재고 미만 원료와 유통기한 임박(지남 포함) 로트.
+ * 안전 재고 미만 원료, 유통기한 임박(지남 포함) 로트, 잔량이 음수인 "실사 필요" 로트.
  * materials: 수불부 원료(관리 제외·사용 중지를 뺀 목록). 로트가 하나도 없는 원료는 안전 재고 알림에서 뺀다.
  */
 export const ledgerAlerts = (materials = [], lots = [], entries = [], today = '') => {
@@ -741,8 +742,14 @@ export const ledgerAlerts = (materials = [], lots = [], entries = [], today = ''
   const byLot = lotBalances(entries);
   const lowStock = [];
   const expiring = [];
+  const overdrawn = [];
   materials.forEach(m => {
     const mine = lots.filter(l => l.materialId === m.id);
+    // 실사 필요: 장부보다 많이 써서 잔량이 0보다 작은 로트 (설계 문서 4장·8장 PR G)
+    mine.forEach(l => {
+      const balance = byLot.get(l.id) || 0;
+      if (balance < 0) overdrawn.push({ lot: l, material: m, balance });
+    });
     if (m.safetyStock !== null && m.safetyStock !== undefined && mine.length > 0) {
       const balance = byMaterial.get(m.id) || 0;
       if (balance < m.safetyStock) lowStock.push({ material: m, balance });
@@ -759,10 +766,13 @@ export const ledgerAlerts = (materials = [], lots = [], entries = [], today = ''
   return {
     lowStock,
     expiring,
-    count: lowStock.length + expiring.length,
+    overdrawn,
+    count: lowStock.length + expiring.length + overdrawn.length,
     lowStockIds: new Set(lowStock.map(x => x.material.id)),
     expiringLotIds: new Set(expiring.map(x => x.lot.id)),
-    expiringMaterialIds: new Set(expiring.map(x => x.material.id))
+    expiringMaterialIds: new Set(expiring.map(x => x.material.id)),
+    overdrawnLotIds: new Set(overdrawn.map(x => x.lot.id)),
+    overdrawnMaterialIds: new Set(overdrawn.map(x => x.material.id))
   };
 };
 
@@ -1041,8 +1051,9 @@ export const overdrawnLots = (allocations = [], usable = []) => {
 /**
  * 사용 확정 입력 검사.
  * form: { date, lines: [{ materialId, name, status, allocations: [{lotId, qty}] }] }
+ * allowEmpty: 줄이 없는 확정(관리 원료 없음)을 허용
  */
-export const validateUsage = (form, { startDate = null, today = '' } = {}) => {
+export const validateUsage = (form, { startDate = null, today = '', allowEmpty = false } = {}) => {
   const errors = [];
   if (!startDate) errors.push('수불부 시작일(기초 재고)이 없어 사용량을 기록할 수 없습니다. 기초 재고부터 입력하세요.');
   if (!form.date) errors.push('사용 일자를 입력하세요.');
@@ -1051,7 +1062,8 @@ export const validateUsage = (form, { startDate = null, today = '' } = {}) => {
     if (today && form.date > today) errors.push('사용 일자는 오늘 이후로 입력할 수 없습니다.');
   }
   const lines = form.lines || [];
-  if (lines.length === 0) errors.push('확정할 원료가 없습니다.');
+  // allowEmpty: 수불부로 관리하는 원료가 없는 계획을 "관리 원료 없음"으로 확정할 때 (미확정으로 계속 남지 않게)
+  if (lines.length === 0 && !allowEmpty) errors.push('확정할 원료가 없습니다.');
   lines.forEach(l => {
     if (l.status !== USAGE_LINE_STATUS.used) return;
     const allocs = l.allocations || [];
@@ -1112,6 +1124,87 @@ export const plansWithUsage = (confirmations = [], entries = []) => new Set([
   ...confirmations.map(c => c.planId),
   ...entries.filter(e => e.planId).map(e => e.planId)
 ].filter(Boolean));
+
+// --- 미확정 사용량·재확인 안내 (설계 문서 8장 PR G) --------------------------------
+
+/** 출처별 기준일: 이 날이 수불부 시작일보다 빠르면 미확정 대상에서 뺀다. 확정 화면의 사용 일자 기본값과 같다. */
+export const usageBaseDate = (source, plan) =>
+  (source === 'bottling' ? (plan?.bottlingDate || plan?.startDate) : plan?.startDate) || null;
+
+const USAGE_REPORT_SOURCES = ['fermentation', 'bottling'];
+
+/**
+ * 사용량을 확정하지 않은(또는 로트가 없어 일부 미확정인) 계획·출처 목록.
+ * - 발효·병입: 그 종류 리포트가 있는 요거트 계획 (리포트가 여러 개여도 계획·출처마다 1건, reportId 는 가장 나중 리포트)
+ * - 반제품: 생산 시작일이 오늘이거나 지난 반제품 계획
+ * 수불부 시작일이 없거나, 기준일(usageBaseDate)이 시작일보다 빠른 계획은 뺀다.
+ * @returns {{ key, planId, source, reportId, plan, date, state: 'none'|'partial', pendingMaterialIds: string[] }[]} 기준일 최근 순
+ */
+export const pendingUsages = ({ plans = [], reports = [], confirmations = [], startDate = null, today = '' } = {}) => {
+  if (!startDate) return [];
+  const planById = new Map(plans.map(p => [p.id, p]));
+  const targets = new Map();
+  const add = (plan, source, report = null) => {
+    if (!plan) return;
+    const date = usageBaseDate(source, plan);
+    if (!date || date < startDate) return;
+    const key = `${plan.id}:${source}`;
+    const prev = targets.get(key);
+    if (prev && report && (prev.report?.createdAt || '') > (report.createdAt || '')) return;
+    targets.set(key, { key, plan, source, report, date });
+  };
+  reports.forEach(r => {
+    if (!USAGE_REPORT_SOURCES.includes(r.type)) return;
+    const plan = planById.get(r.planId);
+    if (!plan || plan.planType === 'sub_ingredient') return;
+    add(plan, r.type, r);
+  });
+  plans.forEach(p => {
+    if (p.planType === 'sub_ingredient' && p.startDate && (!today || p.startDate <= today)) add(p, 'semi');
+  });
+  const out = [];
+  targets.forEach(t => {
+    const st = usageStatus(t.plan.id, t.source, confirmations);
+    if (st.state === 'done') return;
+    out.push({
+      key: t.key, planId: t.plan.id, source: t.source, reportId: t.report?.id || null, plan: t.plan, date: t.date,
+      state: st.state, pendingMaterialIds: st.pendingMaterialIds
+    });
+  });
+  return out.sort((a, b) => b.date.localeCompare(a.date) || a.key.localeCompare(b.key));
+};
+
+/** pendingUsages 결과를 출처별 수와, 계획·출처 키(`planId:source`) → 상태로 */
+export const summarizePendingUsages = (pending = []) => {
+  const bySource = { fermentation: 0, bottling: 0, semi: 0 };
+  const stateByKey = new Map();
+  pending.forEach(p => {
+    bySource[p.source] = (bySource[p.source] || 0) + 1;
+    stateByKey.set(p.key, p.state);
+  });
+  return { count: pending.length, bySource, stateByKey };
+};
+
+const countsKey = (plan, report) => bottledCounts(plan, report)
+  .map(x => `${x.productId}:${x.count}`).sort().join('|');
+
+/**
+ * 사용량을 확정한 뒤 리포트를 고쳤을 때 "사용량을 다시 확인하세요" 안내가 필요한지.
+ * 사용량에 영향을 주는 내용만 본다: 계획이 바뀜, 병입은 품목별 병입 수량이 바뀜.
+ * 발효 제안값은 리포트가 아니라 계획 배합에서 나오므로 계획을 바꾼 경우만 해당한다.
+ * confirmations: 확정 기록. 고치기 전·후 계획 중 하나라도 확정 기록(일부 미확정 포함)이 있어야 안내한다.
+ */
+export const usageRecheckNeeded = (before, after, { plans = [], confirmations = [] } = {}) => {
+  if (!before || !after) return false;
+  const source = after.type;
+  if (!USAGE_REPORT_SOURCES.includes(source)) return false;
+  const confirmed = [before.planId, after.planId].some(id => id && usageStatus(id, source, confirmations).state !== 'none');
+  if (!confirmed) return false;
+  if (before.planId !== after.planId) return true;
+  if (source !== 'bottling') return false;
+  const plan = plans.find(p => p.id === after.planId) || null;
+  return countsKey(plan, before) !== countsKey(plan, after);
+};
 
 // --- 확정 기록 DB 행 ↔ 화면 객체 --------------------------------------------------
 
