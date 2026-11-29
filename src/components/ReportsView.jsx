@@ -15,6 +15,7 @@ import PhGauge from './reports/PhGauge';
 import { REPORT_TYPE_NAMES } from './reports/reportTypeLabels';
 import UsageConfirmModal from './ledger/UsageConfirmModal';
 import { suggestFermentationUsage } from '../utils/materialLedger';
+import { canConfirmMaterialUsage } from '../utils/permissions';
 import {
   getAvailablePlans,
   getAvailableSensoryTargets,
@@ -30,8 +31,8 @@ const ReportsView = () => {
   const { plans, products, reports, addReport, updateReport, deleteReport, updateActualQty } = useWysh();
   const { can, profile } = useAuth();
   const canConfirmAll = can('reports.confirm');
-  // 원료 수불부: 발효 리포트 제출 뒤 원료 사용량 확정 (수불부 메뉴 권한)
-  const canConfirmUsage = can('menu.ledger');
+  // 원료 수불부: 발효 리포트 제출 뒤 원료 사용량 확정 (수불부 권한 + 배합 데이터. 제안값을 배합으로 계산)
+  const canConfirmUsage = canConfirmMaterialUsage(profile);
   const [usageTarget, setUsageTarget] = useState(null); // { planId, reportId }
   const myName = profile?.display_name || '';
 

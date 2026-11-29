@@ -258,7 +258,7 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
                         )}
                       </td>
                     </tr>
-                    {lotsOpen && st.manual && st.status === USAGE_LINE_STATUS.used && (
+                    {lotsOpen && st.manual && !r.noLot && st.status === USAGE_LINE_STATUS.used && (
                       <tr>
                         <td colSpan={4} style={{ ...tdStyle, background: 'var(--bg-tertiary)' }}>
                           <table style={tableStyle}>
@@ -267,7 +267,7 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
                                 <th style={thStyle}>로트</th>
                                 <th style={thStyle}>유통기한</th>
                                 <th style={{ ...thStyle, textAlign: 'right' }}>장부 잔량</th>
-                                <th style={thStyle}>사용량 ({unit})</th>
+                                <th style={thStyle}>사용량</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -277,19 +277,22 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, suggest,
                                   <td style={tdStyle}>{u.expiryDate}</td>
                                   <td style={numStyle}>{formatQty(u.available, line.unit)}</td>
                                   <td style={tdStyle}>
-                                    <input type="number" inputMode="decimal" min="0" step="any" className="form-control" aria-label={`${u.lotNo} 사용량`}
-                                      value={st.manual[u.id] ?? ''} style={{ width: '110px' }}
-                                      onChange={(e) => {
-                                        const value = e.target.value;
-                                        setLineState(prev => {
-                                          const cur = prev[line.materialId];
-                                          const manual = { ...(cur.manual || {}) };
-                                          if (value === '') delete manual[u.id];
-                                          else manual[u.id] = value;
-                                          return { ...prev, [line.materialId]: { ...cur, manual } };
-                                        });
-                                        touch();
-                                      }} />
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                      <input type="number" inputMode="decimal" min="0" step="any" className="form-control" aria-label={`${u.lotNo} 사용량`}
+                                        value={st.manual[u.id] ?? ''} style={{ width: '110px' }}
+                                        onChange={(e) => {
+                                          const value = e.target.value;
+                                          setLineState(prev => {
+                                            const cur = prev[line.materialId];
+                                            const manual = { ...(cur.manual || {}) };
+                                            if (value === '') delete manual[u.id];
+                                            else manual[u.id] = value;
+                                            return { ...prev, [line.materialId]: { ...cur, manual } };
+                                          });
+                                          touch();
+                                        }} />
+                                      <span style={hintStyle}>{unit}</span>
+                                    </span>
                                   </td>
                                 </tr>
                               ))}
