@@ -118,7 +118,7 @@ export default function ReceiptForm({ materials, lots, startDate, profiles, myId
         <Field label="수량" required hint={material ? (baseQty > 0 ? `= ${formatQty(baseQty, material.unit)}` : packageLabel(material)) : null}>
           <div style={{ display: 'flex', gap: '6px' }}>
             <input type="number" inputMode="decimal" min="0" step="any" className="form-control" value={form.qty} onChange={(e) => set({ qty: e.target.value })} style={{ flex: 1 }} aria-label="수량" />
-            <select className="form-control" value={form.qtyMode} onChange={(e) => set({ qtyMode: e.target.value })} style={{ width: 'auto' }} aria-label="수량 단위">
+            <select className="form-control" value={form.qtyMode} onChange={(e) => set({ qtyMode: e.target.value })} style={{ flex: '0 0 96px' }} aria-label="수량 단위">
               <option value="package" disabled={!(material?.packageQty > 0)}>포장</option>
               <option value="base">{material ? baseUnitLabel(material.unit) : 'g·ml·개'}</option>
             </select>
