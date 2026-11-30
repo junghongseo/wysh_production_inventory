@@ -16,7 +16,6 @@ export const AIManagerChat = () => {
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [sessionId, setSessionId] = useState(() => 'sess-' + Date.now());
-  const [thinkingLevel, setThinkingLevel] = useState('medium'); // 'low' | 'medium' | 'high'
   const textareaRef = useRef(null);
 
   // Past History View States
@@ -181,7 +180,7 @@ export const AIManagerChat = () => {
     if (isLoading) return;
     setIsLoading(true);
     try {
-      const reply = await sendAIManagerMessage('', 'briefing', sessionId, null, 'high');
+      const reply = await sendAIManagerMessage('', 'briefing', sessionId);
       const aiMsg = {
         id: 'brief-' + Date.now(),
         sender: 'ai',
@@ -230,7 +229,7 @@ export const AIManagerChat = () => {
     pushChatMessageToSupabase('user', userMsgText, sessionId, userMsgText.substring(0, 30));
 
     try {
-      const reply = await sendAIManagerMessage(userMsgText, 'chat', sessionId, null, thinkingLevel);
+      const reply = await sendAIManagerMessage(userMsgText, 'chat', sessionId);
       const aiReplyObj = {
         id: 'ai-' + Date.now(),
         sender: 'ai',
@@ -783,57 +782,6 @@ export const AIManagerChat = () => {
                   padding: '10px 16px 14px 16px'
                 }}
               >
-                {/* Thinking Mode Selector Chips */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0 2px'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.45)', fontWeight: '600', marginRight: '2px' }}>
-                      사고 강도
-                    </span>
-                    {[
-                      { key: 'low', label: '⚡ 빠름', title: '빠른 속도 · 단순 조회용' },
-                      { key: 'medium', label: '⚖️ 표준', title: '균형 잡힌 표준 분석 (기본)' },
-                      { key: 'high', label: '🧠 심층', title: '다단계 확장 사고 (Extended Thinking)' },
-                    ].map(mode => {
-                      const active = thinkingLevel === mode.key;
-                      return (
-                        <button
-                          key={mode.key}
-                          type="button"
-                          onClick={() => setThinkingLevel(mode.key)}
-                          title={mode.title}
-                          style={{
-                            background: active ? 'rgba(56, 189, 248, 0.18)' : 'rgba(255, 255, 255, 0.05)',
-                            color: active ? '#38BDF8' : 'rgba(255, 255, 255, 0.65)',
-                            border: active ? '1px solid rgba(56, 189, 248, 0.55)' : '1px solid rgba(255, 255, 255, 0.1)',
-                            borderRadius: '12px',
-                            padding: '3px 10px',
-                            fontSize: '11.5px',
-                            fontWeight: active ? '700' : '500',
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '3px'
-                          }}
-                        >
-                          {mode.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <span style={{ fontSize: '10.5px', color: 'rgba(255, 255, 255, 0.3)' }}>
-                    Gemini 4 Hydrogen
-                  </span>
-                </div>
-
                 {/* Input Form with Multi-line Textarea */}
                 <form
                   onSubmit={handleSendMessage}

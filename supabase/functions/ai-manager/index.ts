@@ -1,6 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import Anthropic from "npm:@anthropic-ai/sdk";
 import { filterAiContext, CONTEXT_WINDOW_DAYS } from "./contextFilter.js";
+import { CLAUDE_MODEL, resolveEffort, buildMessages, extractReplyText } from "./claudeRequest.js";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,7 +15,7 @@ serve(async (req) => {
   }
 
   try {
-    const serverApiKey = Deno.env.get('GEMINI_API_KEY');
+    const ANTHROPIC_API_KEY = Deno.env.get('ANTHROPIC_API_KEY');
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
@@ -44,18 +46,14 @@ serve(async (req) => {
       });
     }
 
-    const { userMessage, type = "chat", sessionId, thinkingLevel, clientApiKey } = await req.json();
-    const GEMINI_API_KEY = clientApiKey || serverApiKey;
+    const { userMessage, type = "chat", sessionId } = await req.json();
 
-    if (!GEMINI_API_KEY) {
-      throw new Error("GEMINI_API_KEY가 설정되지 않았습니다.");
+    if (!ANTHROPIC_API_KEY) {
+      throw new Error("ANTHROPIC_API_KEY가 설정되지 않았습니다. Supabase 프로젝트의 Edge Function Secrets 에 등록해 주세요.");
     }
 
-    // 사고 강도 결정 (기본값: chat은 'medium', briefing은 'high')
-    let targetThinkingLevel = thinkingLevel;
-    if (!targetThinkingLevel || !['low', 'medium', 'high'].includes(targetThinkingLevel)) {
-      targetThinkingLevel = type === 'briefing' ? 'high' : 'medium';
-    }
+    // 모델은 Haiku 5.5, 사고 깊이(effort)는 대화 'medium' · 브리핑 'high' 로 고정 (클라이언트 값은 무시)
+    const effort = resolveEffort(type);
 
     // 업무 데이터·대화 기록은 호출한 사람의 토큰으로 조회·저장해서 DB 권한(RLS)이 그대로 적용된다.
     const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY');
@@ -196,127 +194,55 @@ ${JSON.stringify(ctx.calendarNotes || [])}
 4. 답변이 중간에 잘리지 않도록 핵심 내용 위주로 끝까지 온전하고 완결된 문장으로 마무리지으세요. (문장이 끊긴 채로 응답을 끝내면 절대로 안 됩니다.)
     `.trim();
 
-    // 과거 대화 내역 구성 (최신 10개를 시간순으로 정렬)
-    const contents: any[] = [];
-
     let currentPrompt = userMessage;
     if (type === 'briefing') {
       currentPrompt = "안녕하세요! 현재 제품 재고, 생산 일정, 다가오는 이벤트를 바탕으로 제가 지금 생각하고 준비해야 할 핵심 생산 관리 이슈 및 추천 계획을 브리핑해 주세요.";
     }
 
-    if (chatHistory && chatHistory.length > 0) {
-      const orderedHistory = [...chatHistory].reverse();
-      orderedHistory.forEach((h: any, idx: number) => {
-        // 클라이언트에서 방금 먼저 저장한 동일한 사용자 메시지가 마지막에 중복 포함되는 현상 방지
-        if (idx === orderedHistory.length - 1 && h.role === 'user' && h.content === currentPrompt) {
-          return;
-        }
-        contents.push({
-          role: h.role === 'user' ? 'user' : 'model',
-          parts: [{ text: h.content }]
-        });
-      });
+    // 과거 대화(최신 10개) + 이번 질문 → Claude messages
+    const messages = buildMessages(chatHistory, currentPrompt, contextSummary);
+
+    const anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
+    let response: any;
+    try {
+      // 사고(thinking)는 기본으로 켜져 있고(adaptive), 깊이는 effort 로 조절한다.
+      // max_tokens 에 사고 토큰도 포함되므로 넉넉히 두고, 긴 응답의 HTTP 시간 초과를 피하려 스트리밍으로 받는다.
+      response = await anthropic.messages.stream({
+        model: CLAUDE_MODEL,
+        max_tokens: 32000,
+        system: systemInstruction,
+        messages,
+        output_config: { effort },
+      } as any).finalMessage();
+    } catch (apiErr: any) {
+      const msg = String(apiErr?.message || apiErr);
+      if (apiErr instanceof Anthropic.AuthenticationError || apiErr instanceof Anthropic.PermissionDeniedError) {
+        throw new Error(`Claude API 키가 올바르지 않거나 권한이 없습니다 (HTTP ${apiErr.status}). ANTHROPIC_API_KEY 를 확인해 주세요.`);
+      }
+      if (apiErr instanceof Anthropic.RateLimitError) {
+        throw new Error(`Claude API 호출 한도를 초과했습니다 (HTTP 429). 잠시 후 다시 시도해 주세요.`);
+      }
+      if (apiErr instanceof Anthropic.BadRequestError && /credit balance/i.test(msg)) {
+        throw new Error(`Claude API 크레딧이 부족합니다. https://platform.claude.com 의 Billing 에서 충전해 주세요.`);
+      }
+      if (apiErr instanceof Anthropic.APIError) {
+        throw new Error(`Claude API 오류 (${apiErr.status ?? '연결 실패'}): ${msg}`);
+      }
+      throw apiErr;
     }
 
-    contents.push({
-      role: 'user',
-      parts: [{ text: `[현재 상황 데이터]\n${contextSummary}\n\n[관리자 질문]\n${currentPrompt}` }]
-    });
-
-    // Gemini 4 Hydrogen(빠른 모델) 우선, 실패하면 안정판 3.8 Flash 로 폴백
-    const envModel = Deno.env.get('GEMINI_MODEL');
-    const candidateModels = [
-      ...(envModel ? [envModel] : []),
-      'gemini-4-hydrogen',
-      'gemini-3.8-flash'
-    ];
-
-    const thinkingBudgetMap: Record<string, number> = {
-      low: 1024,
-      medium: 4096,
-      high: 8192
-    };
-
-    let geminiData: any = null;
-    let usedModel = '';
-    let lastErrorStatus = 500;
-    let lastErrorText = '';
-
-    for (const modelName of candidateModels) {
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${GEMINI_API_KEY}`;
-
-      const generationConfig: Record<string, any> = {
-        temperature: 0.7,
-        // 사고(thinking) 토큰도 이 한도에 포함된다. 8192 일 때 '심층' 모드에서 답변이 잘렸다.
-        maxOutputTokens: 32768,
-      };
-
-      if (modelName.startsWith('gemini-2.5')) {
-        generationConfig.thinkingConfig = {
-          thinkingBudget: thinkingBudgetMap[targetThinkingLevel] ?? 4096
-        };
-      } else if (modelName.startsWith('gemini-3') || modelName.startsWith('gemini-4')) {
-        generationConfig.thinkingConfig = {
-          thinkingLevel: targetThinkingLevel
-        };
-      }
-
-      const response = await fetch(geminiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemInstruction }] },
-          contents: contents,
-          generationConfig
-        })
-      });
-
-      if (response.ok) {
-        geminiData = await response.json();
-        usedModel = modelName;
-        break;
-      }
-
-      lastErrorStatus = response.status;
-      lastErrorText = await response.text();
-
-      // 402(크레딧 소진), 401/403(API 키 권한 오류), 429(쿼터 초과)는 모델 변경으로 해결되지 않으므로 즉시 중단
-      if ([401, 402, 403, 429].includes(response.status)) {
-        break;
-      }
+    let replyText = extractReplyText(response.content);
+    if (response.stop_reason === 'refusal') {
+      replyText = replyText || "이 질문에는 답변할 수 없습니다. 질문을 바꿔서 다시 시도해 주세요.";
+    } else if (!replyText) {
+      replyText = "답변을 생성하지 못했습니다.";
     }
-
-    if (!geminiData) {
-      let parsedMessage = lastErrorText;
-      try {
-        const parsed = JSON.parse(lastErrorText);
-        if (parsed?.error?.message) {
-          parsedMessage = parsed.error.message;
-        }
-      } catch (_) {
-        // ignore JSON parse error
-      }
-
-      if (lastErrorStatus === 402 || parsedMessage.includes('prepayment credits are depleted')) {
-        throw new Error(
-          `Google AI Studio 선불 크레딧(Prepayment Credits)이 모두 소진되었습니다 (HTTP 402). https://ai.studio/projects 에서 결제/크레딧을 충전하거나 새로운 GEMINI_API_KEY로 교체해 주세요.`
-        );
-      }
-      if (lastErrorStatus === 429) {
-        throw new Error(`Gemini API 호출 한도(Quota)를 초과했습니다 (HTTP 429). 잠시 후 다시 시도하거나 Google AI Studio 결제 플랜을 확인해 주세요.`);
-      }
-      throw new Error(`Gemini API Error (${lastErrorStatus}): ${parsedMessage}`);
-    }
-
-    const parts = geminiData.candidates?.[0]?.content?.parts || [];
-    // 사고(thought) 블록을 제외한 실제 최종 답변 파트 추출
-    const answerPart = parts.find((p: any) => !p.thought && p.text) || parts[parts.length - 1];
-    let replyText = answerPart?.text || geminiData.candidates?.[0]?.content?.parts?.[0]?.text || "답변을 생성하지 못했습니다.";
-    if (geminiData.candidates?.[0]?.finishReason === 'MAX_TOKENS') {
+    if (response.stop_reason === 'max_tokens') {
       replyText += "\n\n⚠️ 답변이 길어 중간에 잘렸습니다. 기간이나 제품을 나눠서 다시 질문해 주세요.";
     }
+    const usedModel = response.model || CLAUDE_MODEL;
     console.log(`ai-manager context_chars=${contextSummary.length} cutoff=${cutoff}`);
-    console.log(`ai-manager model=${usedModel} finish=${geminiData.candidates?.[0]?.finishReason} usage=${JSON.stringify(geminiData.usageMetadata || {})}`);
+    console.log(`ai-manager model=${usedModel} effort=${effort} stop=${response.stop_reason} usage=${JSON.stringify(response.usage || {})}`);
 
     // sessionId가 없는 레거시 호출일 때만 서버에서 직접 기록 (클라이언트에서 sessionId와 함께 저장하므로 중복 방지)
     if (!sessionId) {
@@ -326,7 +252,7 @@ ${JSON.stringify(ctx.calendarNotes || [])}
       // 호출자 토큰으로 저장 → user_id 가 호출자로 기록된다 (컬럼 기본값 auth.uid())
       await dataClient.from('chat_history').insert([
         { id: userMsgId, role: 'user', content: currentPrompt },
-        { id: aiMsgId, role: 'model', content: replyText }
+        { id: aiMsgId, role: 'assistant', content: replyText }
       ]);
     }
 
