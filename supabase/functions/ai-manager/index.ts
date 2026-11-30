@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { filterAiContext, CONTEXT_WINDOW_DAYS } from "./contextFilter.js";
-import { resolveModel, resolveEffort, buildMessages, extractReplyText, supportsServerFallback } from "./claudeRequest.js";
+import { CLAUDE_MODEL, resolveEffort, buildMessages, extractReplyText } from "./claudeRequest.js";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -46,15 +46,14 @@ serve(async (req) => {
       });
     }
 
-    const { userMessage, type = "chat", sessionId, thinkingLevel, model: modelKey } = await req.json();
+    const { userMessage, type = "chat", sessionId } = await req.json();
 
     if (!ANTHROPIC_API_KEY) {
       throw new Error("ANTHROPIC_API_KEY가 설정되지 않았습니다. Supabase 프로젝트의 Edge Function Secrets 에 등록해 주세요.");
     }
 
-    // 모델(기본 Haiku 5.5)과 사고 강도(effort, 기본: chat 'medium' · briefing 'high')
-    const model = resolveModel(modelKey);
-    const effort = resolveEffort(thinkingLevel, type);
+    // 모델은 Haiku 5.5, 사고 깊이(effort)는 대화 'medium' · 브리핑 'high' 로 고정 (클라이언트 값은 무시)
+    const effort = resolveEffort(type);
 
     // 업무 데이터·대화 기록은 호출한 사람의 토큰으로 조회·저장해서 DB 권한(RLS)이 그대로 적용된다.
     const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY');
@@ -206,21 +205,15 @@ ${JSON.stringify(ctx.calendarNotes || [])}
     const anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
     let response: any;
     try {
-      // 사고(thinking)는 세 모델 모두 기본으로 켜져 있고(adaptive), 깊이는 effort 로 조절한다.
+      // 사고(thinking)는 기본으로 켜져 있고(adaptive), 깊이는 effort 로 조절한다.
       // max_tokens 에 사고 토큰도 포함되므로 넉넉히 두고, 긴 응답의 HTTP 시간 초과를 피하려 스트리밍으로 받는다.
-      const params: Record<string, any> = {
-        model: model.id,
+      response = await anthropic.messages.stream({
+        model: CLAUDE_MODEL,
         max_tokens: 32000,
         system: systemInstruction,
         messages,
         output_config: { effort },
-      };
-      if (supportsServerFallback(model.key)) {
-        // 안전 분류기가 거절하면 서버가 다른 모델로 이어서 답하게 한다
-        params.betas = ['server-side-fallback-2026-07-01'];
-        params.fallbacks = 'default';
-      }
-      response = await anthropic.beta.messages.stream(params as any).finalMessage();
+      } as any).finalMessage();
     } catch (apiErr: any) {
       const msg = String(apiErr?.message || apiErr);
       if (apiErr instanceof Anthropic.AuthenticationError || apiErr instanceof Anthropic.PermissionDeniedError) {
@@ -247,7 +240,7 @@ ${JSON.stringify(ctx.calendarNotes || [])}
     if (response.stop_reason === 'max_tokens') {
       replyText += "\n\n⚠️ 답변이 길어 중간에 잘렸습니다. 기간이나 제품을 나눠서 다시 질문해 주세요.";
     }
-    const usedModel = response.model || model.id;
+    const usedModel = response.model || CLAUDE_MODEL;
     console.log(`ai-manager context_chars=${contextSummary.length} cutoff=${cutoff}`);
     console.log(`ai-manager model=${usedModel} effort=${effort} stop=${response.stop_reason} usage=${JSON.stringify(response.usage || {})}`);
 

@@ -16,8 +16,6 @@ export const AIManagerChat = () => {
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [sessionId, setSessionId] = useState(() => 'sess-' + Date.now());
-  const [thinkingLevel, setThinkingLevel] = useState('medium'); // 'low' | 'medium' | 'high'
-  const [modelKey, setModelKey] = useState('haiku'); // 'haiku'(기본) | 'sonnet' | 'opus'
   const textareaRef = useRef(null);
 
   // Past History View States
@@ -182,7 +180,7 @@ export const AIManagerChat = () => {
     if (isLoading) return;
     setIsLoading(true);
     try {
-      const reply = await sendAIManagerMessage('', 'briefing', sessionId, null, 'high', modelKey);
+      const reply = await sendAIManagerMessage('', 'briefing', sessionId);
       const aiMsg = {
         id: 'brief-' + Date.now(),
         sender: 'ai',
@@ -231,7 +229,7 @@ export const AIManagerChat = () => {
     pushChatMessageToSupabase('user', userMsgText, sessionId, userMsgText.substring(0, 30));
 
     try {
-      const reply = await sendAIManagerMessage(userMsgText, 'chat', sessionId, null, thinkingLevel, modelKey);
+      const reply = await sendAIManagerMessage(userMsgText, 'chat', sessionId);
       const aiReplyObj = {
         id: 'ai-' + Date.now(),
         sender: 'ai',
@@ -784,89 +782,6 @@ export const AIManagerChat = () => {
                   padding: '10px 16px 14px 16px'
                 }}
               >
-                {/* Thinking Mode Selector Chips */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0 2px'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.45)', fontWeight: '600', marginRight: '2px' }}>
-                      사고 강도
-                    </span>
-                    {[
-                      { key: 'low', label: '⚡ 빠름', title: '빠른 속도 · 단순 조회용' },
-                      { key: 'medium', label: '⚖️ 표준', title: '균형 잡힌 표준 분석 (기본)' },
-                      { key: 'high', label: '🧠 심층', title: '다단계 확장 사고 (Extended Thinking)' },
-                    ].map(mode => {
-                      const active = thinkingLevel === mode.key;
-                      return (
-                        <button
-                          key={mode.key}
-                          type="button"
-                          onClick={() => setThinkingLevel(mode.key)}
-                          title={mode.title}
-                          style={{
-                            background: active ? 'rgba(56, 189, 248, 0.18)' : 'rgba(255, 255, 255, 0.05)',
-                            color: active ? '#38BDF8' : 'rgba(255, 255, 255, 0.65)',
-                            border: active ? '1px solid rgba(56, 189, 248, 0.55)' : '1px solid rgba(255, 255, 255, 0.1)',
-                            borderRadius: '12px',
-                            padding: '3px 10px',
-                            fontSize: '11.5px',
-                            fontWeight: active ? '700' : '500',
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '3px'
-                          }}
-                        >
-                          {mode.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                </div>
-
-                {/* Model Selector Chips (기본 Haiku, 품질이 더 필요할 때만 Sonnet·Opus) */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 2px' }}>
-                  <span style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.45)', fontWeight: '600', marginRight: '2px' }}>
-                    모델
-                  </span>
-                  {[
-                    { key: 'haiku', label: 'Haiku', title: 'Claude Haiku 5.5 · 빠르고 저렴 (기본)' },
-                    { key: 'sonnet', label: 'Sonnet', title: 'Claude Sonnet 5.5 · 더 꼼꼼한 분석 (요금 약 20배)' },
-                    { key: 'opus', label: 'Opus', title: 'Claude Opus 5.5 · 최고 품질 (요금 약 40배)' },
-                  ].map(m => {
-                    const active = modelKey === m.key;
-                    return (
-                      <button
-                        key={m.key}
-                        type="button"
-                        onClick={() => setModelKey(m.key)}
-                        title={m.title}
-                        style={{
-                          background: active ? 'rgba(56, 189, 248, 0.18)' : 'rgba(255, 255, 255, 0.05)',
-                          color: active ? '#38BDF8' : 'rgba(255, 255, 255, 0.65)',
-                          border: active ? '1px solid rgba(56, 189, 248, 0.55)' : '1px solid rgba(255, 255, 255, 0.1)',
-                          borderRadius: '12px',
-                          padding: '3px 10px',
-                          fontSize: '11.5px',
-                          fontWeight: active ? '700' : '500',
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
                 {/* Input Form with Multi-line Textarea */}
                 <form
                   onSubmit={handleSendMessage}

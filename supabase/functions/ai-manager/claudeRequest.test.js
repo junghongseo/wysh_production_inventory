@@ -1,5 +1,5 @@
 // node supabase/functions/ai-manager/claudeRequest.test.js
-import { resolveModel, resolveEffort, buildMessages, extractReplyText, supportsServerFallback } from './claudeRequest.js';
+import { CLAUDE_MODEL, resolveEffort, buildMessages, extractReplyText } from './claudeRequest.js';
 
 let totalPassed = 0;
 let totalFailed = 0;
@@ -8,18 +8,13 @@ const assert = (cond, msg) => {
   else { totalFailed++; console.error(`  ❌ ${msg}`); }
 };
 
-console.log('\n[resolveModel]');
-assert(resolveModel(undefined).id === 'claude-haiku-5-5', '값이 없으면 Haiku 5.5');
-assert(resolveModel('sonnet').id === 'claude-sonnet-5-5', 'sonnet → Sonnet 5.5');
-assert(resolveModel('opus').id === 'claude-opus-5-5', 'opus → Opus 5.5');
-assert(resolveModel('claude-fable-5-2').key === 'haiku', '목록에 없는 값은 Haiku 로 (임의 모델 호출 차단)');
-assert(resolveModel('toString').key === 'haiku', '객체 기본 속성 이름도 Haiku 로');
-assert(!supportsServerFallback('haiku') && supportsServerFallback('sonnet') && supportsServerFallback('opus'), '서버 폴백은 Sonnet·Opus 만');
+console.log('\n[CLAUDE_MODEL]');
+assert(CLAUDE_MODEL === 'claude-haiku-5-5', '모델은 Haiku 5.5 고정');
 
 console.log('\n[resolveEffort]');
-assert(resolveEffort('low', 'chat') === 'low', '고른 강도 그대로');
-assert(resolveEffort(undefined, 'chat') === 'medium', '대화 기본은 medium');
-assert(resolveEffort('max', 'briefing') === 'high', '허용 밖 값 + 브리핑 → high');
+assert(resolveEffort('chat') === 'medium', '대화는 medium');
+assert(resolveEffort(undefined) === 'medium', '종류가 없으면 대화로 보고 medium');
+assert(resolveEffort('briefing') === 'high', '브리핑은 high');
 
 console.log('\n[buildMessages]');
 const history = [ // 최신순
