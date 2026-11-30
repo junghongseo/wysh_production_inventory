@@ -123,7 +123,7 @@ const SensorySummary = ({ details }) => (
 // 리포트 이력 카드 1건
 const ReportHistoryItem = ({ rep, isSelected, planName, productColor, canConfirmAll, onSelect, onConfirm, onDelete }) => {
   const { profilesById } = useAuth();
-  // 실제로 입력한 계정 (과거 기록은 없음 → 확인자 텍스트만 표시)
+  // 실제로 입력한 계정 (과거 기록은 없음 → 작성자 텍스트만 표시)
   const enteredBy = rep.createdBy ? profilesById[rep.createdBy]?.display_name || null : null;
   const displayName = rep.type === 'sensory' && rep.details?.productName && rep.details?.isMultiItem
     ? `${planName}_${rep.details.productName}`
@@ -218,7 +218,7 @@ const ReportHistoryItem = ({ rep, isSelected, planName, productColor, canConfirm
       {rep.type === 'sensory' && rep.details && <SensorySummary details={rep.details} />}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: 'var(--text-secondary)', borderTop: '1px dashed var(--border-color)', paddingTop: '6px', flexWrap: 'wrap', gap: '4px' }}>
-        <span>확인자: <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{rep.workerName || '—'}</strong>{enteredBy && enteredBy !== rep.workerName && <> · 입력: {enteredBy}</>}</span>
+        <span>작성자: <strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{rep.workerName || '—'}</strong>{enteredBy && enteredBy !== rep.workerName && <> · 입력: {enteredBy}</>}</span>
         <span style={{ fontFamily: 'var(--font-outfit)', color: 'var(--text-secondary)', fontWeight: 500 }}>{formatReportDate(rep.createdAt)}</span>
       </div>
     </div>
