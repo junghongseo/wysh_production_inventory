@@ -1,0 +1,53 @@
+# 제품 개발(R&D) 인계 (2026-11-30 기준)
+
+다른 계정·다른 컴퓨터의 Claude 세션에서 제품 개발 기능을 이어서 만들기 위한 메모입니다.
+이전 세션의 로컬 메모리에만 있던 작업 규칙도 여기로 옮겼습니다. 설계 자체는 [rnd-design.md](rnd-design.md)가 기준입니다.
+
+## 지금 상태
+
+- **설계 완료**: `docs/rnd-design.md` (PR #44). 열린 질문 없음. 코드는 아직 없음.
+- **다음 할 일**: 1단계(개발 기록) 구현. 설계 문서 8장에 1단계 PR 나누기를 적고 사용자 승인을 받은 뒤,
+  DB(테이블·RLS·권한 `menu.rnd`)부터 시작한다.
+- 2단계(AI 추천)는 1단계가 끝난 뒤. Sonnet 5.5 기본, 실제 프로젝트 2~3개로 Opus 5.5와 비교해 사용자가 모델을 고른다.
+
+## 새 계정에서 준비할 것
+
+1. 저장소 접근: GitHub `junghongseo/wysh_production_inventory`를 클론하거나 pull 하고 `main`에서 시작한다.
+2. `.env` (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY): 커밋되지 않으므로 사용자가 직접 복사해 넣는다.
+3. `npm install` 후 `npm test`, `npm run build`가 통과하는지 확인한다.
+4. Supabase MCP(DB 확인·마이그레이션·Edge Function 배포용)가 같은 Supabase 프로젝트에 연결돼 있는지 확인한다.
+   Edge Function의 Claude API 키는 Supabase 쪽 비밀값으로 이미 설정돼 있다(AI 매니저가 사용 중). 새 계정에서 따로 넣을 필요는 없다.
+5. 화면 확인용 개발 서버 설정은 `.claude/launch.json`에 있다(`wyshboard-dev`, 3000번).
+
+## 작업 규칙 (사용자와 정한 것)
+
+- **운영 DB 변경, Edge Function 배포, PR 병합은 매번 사용자 확인 후.** 개발 서버도 운영 Supabase에 연결돼 있다(별도 개발 DB 없음).
+- **설계 → 승인 → 구현.** 단계마다 PR 나누기를 설계 문서에 적어 승인받고, 단계는 새 세션에서 시작한다.
+- **테스트 계정**: 새 계정을 만들지 않는다. 활성 상태로 둔 `test.worker`(표시 이름 "테스트 팀원")의 권한을 시나리오에 맞게 바꿔 쓰고, 무엇을 바꿨는지 알린다.
+  로그인은 사용자가 직접 한다(비밀번호를 Claude가 입력하지 않는다).
+- **worktree 화면 확인은 늘 3002번 포트** (`--port 3002 --strictPort`). 로그인 세션이 주소+포트별로 저장돼서, 포트가 바뀌면 사용자가 다시 로그인해야 한다.
+  3002번에 다른 worktree 서버가 떠 있으면 그걸 끄고 지금 worktree에서 다시 띄운다. 3000/3001번은 다른 세션이 쓰므로 건드리지 않는다.
+- 응답과 UI 문구는 한국어. 커밋은 conventional 스타일. 나머지는 `CLAUDE.md`.
+
+## 알아 둘 점 (이전 작업에서 얻은 것)
+
+- **SQL 사전 점검**: Supabase MCP의 `execute_sql`은 스크립트 전체를 한 트랜잭션으로 실행한다.
+  끝에 `RAISE EXCEPTION`을 넣으면 모두 되돌려지고 결과는 오류 메시지로 받는다. 운영에 마이그레이션을 적용하기 전에 이렇게 점검했다.
+- **화면에서 저장 막고 확인하기**: supabase-js는 만들어질 때 `fetch`를 붙잡아 두므로, 개발 페이지에서
+  `window.fetch`가 아니라 `(await import('/src/supabaseClient.js')).supabase.rest.fetch`를 바꿔야 한다.
+- **Edge Function 시간 제한**: AI 매니저에서 100초가 넘는 요청이 546 오류로 끊긴 적이 있다. 2단계 AI 초안에서 주의(설계 문서 6장).
+- **`material-usage-suggest` 함수**는 앱 계산 코드를 esbuild 묶음으로 싣는다(`npm run build:functions`).
+  `src/utils/usageSuggestion.js`나 그것이 가져오는 파일을 바꾸면 함수도 다시 배포해야 한다.
+- **로그인 반복 문제**: 로그인 직후 다시 로그인 화면으로 돌아가면 edge 로그에서 `PGRST303 JWT issued at future`부터 확인한다(2026-11-26 사례, 프로젝트 재시작으로 해결).
+- AI 매니저는 2026-11-30에 Gemini에서 Claude Haiku 5.5로 바뀌었다(PR #42, #43). `docs/phase2-handoff.md`의 "Gemini 4" 표기는 그 이전 기록이다.
+
+## 다른 진행 중인 일 (제품 개발과 별개)
+
+- **원료 수불부**: 3단계 모두 병합(설계 `docs/material-ledger-design.md`). 운영에는 아직 기초 재고가 없어서,
+  실제 데이터로 하는 확인(확정 표, 로트 배분, 재저장 정정)은 사용자가 전체 원료의 기초 재고를 한날에 입력한 뒤에 한다.
+- **백업 테이블 `backup_products_recipe_20261128`**: 사용자가 12월 중·하순쯤 지우기로 함. 지우기 전에 사용자에게 확인한다.
+
+## 새 세션 시작 문장 (예시)
+
+> `docs/rnd-handoff.md`와 `docs/rnd-design.md`를 읽고 제품 개발 1단계를 시작하자.
+> 먼저 1단계 PR 나누기를 설계 문서 8장에 적어서 승인받아 줘.

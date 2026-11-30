@@ -27,6 +27,9 @@ UI 텍스트와 사용자 응대는 한국어로 한다.
 - **삭제는 영구적이어야 한다**: 사용자가 삭제한 항목은 로컬 상태, localStorage, Supabase 모두에서 지워진 채로 유지되어야 한다. 시작·새로고침·동기화 때 되살아나면 안 된다.
 - 동기화 로직을 수정할 때는 다른 기기의 변경이나 로컬 전용 필드(예: 레시피 메모)가 덮어써지지 않는지 확인한다.
 
+## 진행 중인 작업
+- 제품 개발(R&D) 기능: 설계 `docs/rnd-design.md`, 인계·작업 규칙 `docs/rnd-handoff.md` (새 계정·새 컴퓨터에서 시작할 때 먼저 읽는다)
+
 ## 기타
 - `.env`(VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY)는 커밋하지 않는다.
 - 로그인은 Supabase Auth 개인 계정(아이디 → `아이디@wysh.local`). 권한은 `profiles.permissions`, 규칙은 `src/utils/permissions.js`와 SQL `has_permission()`이 같아야 한다. 화면에서는 `useAuth().can('권한키')`로 검사한다.
