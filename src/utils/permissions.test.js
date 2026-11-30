@@ -11,7 +11,8 @@ import {
   canReadRecipeData,
   canConfirmMaterialUsage,
   usageSuggestSource,
-  ADMIN_ONLY
+  ADMIN_ONLY,
+  ALL_PERMISSION_KEYS
 } from './permissions.js';
 
 let totalPassed = 0;
@@ -72,6 +73,12 @@ assert(canViewTab(user(['menu.recipes', 'recipes.cost']), 'ledger-view') === fal
 assert(firstAllowedTab(user(['menu.ledger'])) === 'ledger-view', '수불부 권한만: 수불부 탭');
 assert(firstAllowedTab(user(['ai.manager'])) === null, '볼 수 있는 탭 없음 → null');
 assert(firstAllowedTab(user([], { is_admin: true })) === 'calendar-view', '관리자는 캘린더부터');
+
+console.log('\n[rnd]');
+assert(ALL_PERMISSION_KEYS.includes('menu.rnd'), '제품 개발 권한이 권한 목록에 있음');
+assert(can(user(['menu.rnd']), 'menu.rnd') === true, '제품 개발 권한');
+assert(can(user(['menu.recipes']), 'menu.rnd') === false, '레시피 권한만으로는 제품 개발 불가');
+assert(can(user([], { is_admin: true }), 'menu.rnd') === true, '관리자는 제품 개발 가능');
 
 console.log('\n[badges]');
 const reports = [
