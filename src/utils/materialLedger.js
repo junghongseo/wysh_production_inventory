@@ -79,6 +79,12 @@ export const entryMatchesKind = (e, key) => {
 };
 
 // 수량 합산의 소수 오차 정리 (0.1 + 0.2 같은 값)
+/** 소비기한이 필수인 원료인지. 부자재(용기·스티커·박스 등)는 소비기한이 없어 비워 둘 수 있다. */
+export const expiryRequired = (material) => material?.category !== 'packaging';
+
+/** 소비기한 비교: 빠른 순, 소비기한 없는 로트는 맨 뒤 */
+const compareExpiry = (a, b) => (!a && !b ? 0 : !a ? 1 : !b ? -1 : a.localeCompare(b));
+
 export const roundQty = (n) => Math.round(Number(n) * 1000) / 1000;
 
 const numOrNull = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -114,7 +120,7 @@ export const rowToLot = (r) => ({
   lotNo: r.lot_no,
   lotNoInternal: !!r.lot_no_internal,
   receivedDate: r.received_date,
-  expiryDate: r.expiry_date,
+  expiryDate: r.expiry_date || '',
   manufacturedDate: r.manufactured_date || null,
   supplier: r.supplier || '',
   receivedQty: Number(r.received_qty) || 0,
@@ -136,7 +142,7 @@ export const lotToRow = (l) => ({
   lot_no: l.lotNo,
   lot_no_internal: !!l.lotNoInternal,
   received_date: l.receivedDate,
-  expiry_date: l.expiryDate,
+  expiry_date: l.expiryDate || null,
   manufactured_date: l.manufacturedDate || null,
   supplier: l.supplier || null,
   received_qty: l.receivedQty,
@@ -258,7 +264,7 @@ export const summarizeLots = (lots = [], entries = [], prices = []) => {
   const latest = latestLotPrices(prices);
   return lots
     .map(l => ({ ...l, balance: balances.get(l.id) || 0, price: latest.get(l.id) || null }))
-    .sort((a, b) => (a.expiryDate || '').localeCompare(b.expiryDate || '')
+    .sort((a, b) => compareExpiry(a.expiryDate, b.expiryDate)
       || (a.receivedDate || '').localeCompare(b.receivedDate || '')
       || (a.lotNo || '').localeCompare(b.lotNo || ''));
 };
@@ -270,7 +276,7 @@ export const materialSummaries = (materials = [], lots = [], entries = []) => {
   return materials.map(m => {
     const mine = lots.filter(l => l.materialId === m.id);
     const open = mine.filter(l => l.status === 'accepted' && (byLot.get(l.id) || 0) > 0);
-    const nearestExpiry = open.reduce((min, l) => (!min || l.expiryDate < min ? l.expiryDate : min), null);
+    const nearestExpiry = open.reduce((min, l) => (l.expiryDate && (!min || l.expiryDate < min) ? l.expiryDate : min), null);
     return {
       material: m,
       balance: byMaterial.get(m.id) || 0,
@@ -390,7 +396,7 @@ export const validateReceipt = (form, material, { startDate = null, today = '' }
     if (today && form.receivedDate > today) errors.push('입고일은 오늘 이후로 입력할 수 없습니다.');
   }
   errors.push(...quantityErrors(form.qty, form.qtyMode, material));
-  if (!form.expiryDate) errors.push('소비기한을 입력하세요.');
+  if (!form.expiryDate) { if (expiryRequired(material)) errors.push('소비기한을 입력하세요.'); }
   else if (form.receivedDate && form.expiryDate < form.receivedDate) errors.push('소비기한이 입고일보다 빠릅니다.');
   if (form.manufacturedDate && form.receivedDate && form.manufacturedDate > form.receivedDate) {
     errors.push('제조일자가 입고일보다 늦습니다.');
@@ -424,7 +430,7 @@ export const buildReceipt = (form, material, { lots = [], newId, userId = null }
     lotNo: supplierLotNo || nextInternalLotNo(material, form.receivedDate, lots),
     lotNoInternal: !supplierLotNo,
     receivedDate: form.receivedDate,
-    expiryDate: form.expiryDate,
+    expiryDate: form.expiryDate || null,
     manufacturedDate: form.manufacturedDate || null,
     supplier: String(form.supplier || '').trim(),
     receivedQty: qty,
@@ -474,7 +480,7 @@ export const validateOpening = (rows = [], material, { startDate, entries = [], 
   if (rows.length === 0) errors.push('로트를 한 줄 이상 입력하세요.');
   rows.forEach((r, i) => {
     const label = `${i + 1}번 줄: `;
-    if (!r.expiryDate) errors.push(`${label}소비기한을 입력하세요.`);
+    if (!r.expiryDate && expiryRequired(material)) errors.push(`${label}소비기한을 입력하세요.`);
     errors.push(...quantityErrors(r.qty, r.qtyMode, material, label));
     if (r.manufacturedDate && startDate && r.manufacturedDate > startDate) errors.push(`${label}제조일자가 시작일보다 늦습니다.`);
   });
@@ -496,7 +502,7 @@ export const buildOpening = (rows, material, { startDate, lots = [], newId, user
       lotNo: given || nextInternalLotNo(material, startDate, known),
       lotNoInternal: !given,
       receivedDate: startDate,
-      expiryDate: r.expiryDate,
+      expiryDate: r.expiryDate || null,
       manufacturedDate: r.manufacturedDate || null,
       supplier: String(material.supplier || '').trim(),
       receivedQty: qty,
@@ -1023,7 +1029,7 @@ export const suggestUsageFor = (source, { plan, report = null, products = [], ca
 };
 
 /** 로트 정렬: 소비기한 빠른 순 → 입고일 → 로트번호 */
-const compareLotsFefo = (a, b) => (a.expiryDate || '').localeCompare(b.expiryDate || '')
+const compareLotsFefo = (a, b) => compareExpiry(a.expiryDate, b.expiryDate)
   || (a.receivedDate || '').localeCompare(b.receivedDate || '')
   || (a.lotNo || '').localeCompare(b.lotNo || '');
 

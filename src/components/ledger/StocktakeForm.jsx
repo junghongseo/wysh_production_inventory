@@ -144,7 +144,7 @@ export default function StocktakeForm({ materials, lots, entries, startDate, rem
                 <tr key={l.id}>
                   <td style={tdStyle}>{i === 0 ? <strong>{g.material.name}</strong> : ''}</td>
                   <td style={tdStyle}>{l.lotNo}</td>
-                  <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{l.expiryDate}</td>
+                  <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{l.expiryDate || '—'}</td>
                   <td style={numStyle}>{formatQty(book, g.material.unit)}</td>
                   <td style={tdStyle}>
                     <span style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>

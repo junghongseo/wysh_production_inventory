@@ -171,6 +171,10 @@ assert(validateReceipt({ ...goodForm, receivedDate: '2026-11-30' }, milk, { star
 assert(validateReceipt({ ...goodForm, receivedDate: '2026-12-03' }, milk, { today: '2026-12-02' }).length === 1, '미래 입고일 불가');
 assert(validateReceipt({ ...goodForm, expiryDate: '' }, milk).some(e => e.includes('소비기한')), '소비기한 필수');
 assert(validateReceipt({ ...goodForm, expiryDate: '2026-12-01' }, milk).length === 1, '소비기한 < 입고일 불가');
+const cup = { ...milk, id: 'CUP', category: 'packaging', unit: '개', packageQty: 100 };
+assert(validateReceipt({ ...goodForm, expiryDate: '' }, cup).length === 0, '부자재는 소비기한 없이 입고 가능');
+assert(buildReceipt({ ...goodForm, expiryDate: '' }, cup, { newId }).lot.expiryDate === null, '소비기한 없는 부자재 로트는 null');
+assert(lotToRow({ expiryDate: '' }).expiry_date === null, '빈 소비기한은 DB 에 null');
 assert(validateReceipt({ ...goodForm, manufacturedDate: '2026-12-05' }, milk).length === 1, '제조일자 > 입고일 불가');
 assert(validateReceipt({ ...goodForm, qty: '0' }, milk).length === 1, '수량 0 불가');
 assert(validateReceipt(goodForm, { ...milk, packageQty: 0 }).some(e => e.includes('포장 용량')), '포장 용량 없으면 포장 단위 불가');
@@ -203,6 +207,12 @@ assert(validateOpening(rows, milk, { startDate: '2026-12-01', entries: [], today
 assert(validateOpening([], milk, { startDate: '2026-12-01' }).length === 1, '로트 한 줄 이상');
 assert(validateOpening([{ ...rows[0], expiryDate: '', qty: '0' }], milk, { startDate: '2026-12-01' }).length === 2, '줄마다 소비기한·수량 검사');
 assert(validateOpening(rows, milk, { startDate: '2026-12-05', entries }).length === 1, '시작일과 다른 날 불가');
+assert(validateOpening([{ ...rows[0], expiryDate: '' }], cup, { startDate: '2026-12-01' }).length === 0, '부자재 기초 재고는 소비기한 선택');
+assert(buildOpening([{ ...rows[0], expiryDate: '' }], cup, { startDate: '2026-12-01', newId })[0].lot.expiryDate === null, '부자재 기초 재고 로트 소비기한 null');
+assert(usableLots('CUP', [
+  { id: 'N', materialId: 'CUP', status: 'accepted', expiryDate: null, receivedDate: '2026-11-01', lotNo: 'A' },
+  { id: 'E', materialId: 'CUP', status: 'accepted', expiryDate: '2027-01-01', receivedDate: '2026-12-01', lotNo: 'B' }
+], [], '2026-12-31').map(l => l.id).join() === 'E,N', '소비기한 없는 로트는 맨 뒤');
 const opening = buildOpening(rows, milk, { startDate: '2026-12-01', newId, userId: 'u1' });
 assert(opening.length === 3 && opening.every(o => o.lot.isOpening && o.lot.receivedDate === '2026-12-01' && o.lot.status === 'accepted'), '기초 재고 로트');
 assert(opening.map(o => o.lot.lotNo).join() === 'MILK-20261201-01,K-1,MILK-20261201-02', '내부 번호는 줄마다 이어서');

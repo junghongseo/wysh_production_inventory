@@ -368,7 +368,7 @@ function UsageConfirmBody({ onClose, plan, planLabel, source, sourceId, defaultD
                               {r.usable.map(u => (
                                 <tr key={u.id}>
                                   <td style={tdStyle}>{u.lotNo}</td>
-                                  <td style={tdStyle}>{u.expiryDate}</td>
+                                  <td style={tdStyle}>{u.expiryDate || '—'}</td>
                                   <td style={numStyle}>{formatQty(u.available, line.unit)}</td>
                                   <td style={tdStyle}>
                                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
