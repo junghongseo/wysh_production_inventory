@@ -2,10 +2,14 @@
 // 데이터가 쌓일수록 프롬프트가 끝없이 커져 비용이 늘고 언젠가 한도를 넘으므로,
 // 최근 기간 + 아직 진행 중인 계획만 보내고, AI 에게 의미 없는 계정 id 같은 필드는 뺀다.
 
-export const CONTEXT_WINDOW_DAYS = 120;
+// 120일 → 60일: 120일치가 약 11만 토큰이라 Haiku 5.5 의 10만 토큰 단가 경계를 넘었다 (2026-11-30)
+export const CONTEXT_WINDOW_DAYS = 60;
 
-// AI 답변에 쓰이지 않는 필드 (계정 uuid, 내부 시각)
-const DROP_KEYS = new Set(['created_by', 'updated_by', 'createdBy', 'updatedBy', 'verifiedBy', 'user_id', 'updated_at']);
+// AI 답변에 쓰이지 않는 필드 (계정 uuid, 내부 시각·연결 키). 보고서 날짜는 아래에서 date 로 따로 남긴다.
+const DROP_KEYS = new Set([
+  'created_by', 'updated_by', 'createdBy', 'updatedBy', 'verifiedBy', 'user_id',
+  'created_at', 'updated_at', 'savedAt', 'confirmedAt', 'targetKey', 'isMultiItem'
+]);
 
 const isEmpty = (v) =>
   v === null || v === undefined || v === '' ||
@@ -54,10 +58,16 @@ export const filterAiContext = (data, todayStr, windowDays = CONTEXT_WINDOW_DAYS
     .filter(i => planIds.has(i.plan_id))
     .map(i => ({
       ...i,
-      history: (i.history || []).filter(h => !h?.date || day(h.date) >= cutoff)
+      // 출고 이력의 내부 id(h-...)는 AI 에게 의미가 없다
+      history: (i.history || [])
+        .filter(h => !h?.date || day(h.date) >= cutoff)
+        .map(({ id: _id, ...h }) => h)
     }));
 
-  const reports = (data.reports || []).filter(r => planIds.has(r.plan_id) || day(r.created_at) >= cutoff);
+  const reports = (data.reports || [])
+    .filter(r => planIds.has(r.plan_id) || day(r.created_at) >= cutoff)
+    // 보고서 id 는 빼고, 작성 시각은 날짜만 남긴다 (created_at 은 DROP_KEYS 로 빠진다)
+    .map(({ id: _id, ...r }) => ({ ...r, date: day(r.created_at) }));
   const calendarNotes = (data.calendarNotes || []).filter(n => day(n.date_str) >= cutoff);
   const events = (data.events || []).filter(e => !e.event_date || day(e.event_date) >= cutoff);
 

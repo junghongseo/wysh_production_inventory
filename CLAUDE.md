@@ -17,7 +17,7 @@ UI 텍스트와 사용자 응대는 한국어로 한다.
 - `src/services/supabaseService.js` — Supabase CRUD, `storageService.js` — localStorage
 - `src/utils/` — 순수 함수 (recipeCalculator, orderParser, stockUtils). UI와 분리 유지
 - `src/components/` — 화면별 뷰, `modals/`, `reports/`, `recipes/` 등
-- `supabase/functions/ai-manager/` — Gemini 기반 AI 매니저 Edge Function (Deno)
+- `supabase/functions/ai-manager/` — Claude 기반 AI 매니저 Edge Function (Deno, 기본 Haiku 5.5 · 화면에서 Sonnet·Opus 선택). 키는 Secret `ANTHROPIC_API_KEY`
 - `*.sql` (루트) — Supabase 마이그레이션. 스키마 변경 시 새 SQL 파일로 추가
 - 테마: `src/index.css`, `src/theme-wysh-bw.css` (기본 테마 `wysh-bw`)
 
