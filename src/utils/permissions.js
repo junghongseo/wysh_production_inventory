@@ -12,7 +12,10 @@ export const MENU_PERMISSIONS = [
   { key: 'menu.reports', label: '보고서', description: '보기, 작성, 관능 보고서 확인', tab: 'reports-view' },
   { key: 'menu.orders', label: '주문 정리 및 분석', description: '주문 파일 정리·분석', tab: 'order-view' },
   { key: 'menu.recipes', label: '제품 및 레시피 설정', description: '제품·배합표 편집', tab: 'recipes-view' },
-  { key: 'menu.ledger', label: '원료 수불부', description: '수불부 보기, 입고 등록, 사용량 확정', tab: 'ledger-view' }
+  { key: 'menu.ledger', label: '원료 수불부', description: '수불부 보기, 입고 등록, 사용량 확정', tab: 'ledger-view' },
+  // 제품 개발(docs/rnd-design.md). 탭(rnd-view)은 R2 에서 TAB_PERMISSIONS 에 더한다.
+  // 시식 피드백은 이 권한이 없어도 로그인한 모든 팀원이 남길 수 있다.
+  { key: 'menu.rnd', label: '제품 개발', description: '개발 프로젝트·버전 편집, 시식 요청·마감', tab: 'rnd-view' }
 ];
 
 // 기능 권한 (parent 메뉴 권한이 함께 있어야 유효)
