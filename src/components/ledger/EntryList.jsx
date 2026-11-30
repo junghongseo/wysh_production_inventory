@@ -3,8 +3,9 @@
 import React, { useMemo, useState } from 'react';
 import { getTodayStr } from '../../utils/date';
 import {
-  entriesInPeriod, runningBalances, formatQty, LEDGER_KIND_LABELS, roundQty, baseUnitLabel,
-  correctedIds, correctionBlocker, validateCorrection, buildCorrection
+  entriesInPeriod, runningBalances, formatQty, roundQty, baseUnitLabel,
+  correctedIds, correctionBlocker, validateCorrection, buildCorrection,
+  entryKindLabel, ENTRY_KIND_FILTERS, entryMatchesKind, isTransferEntry
 } from '../../utils/materialLedger';
 import { resolveWorkerName } from '../../utils/permissions';
 import { Badge, MaterialSelect, Field, ErrorList, SaveReview, cardStyle, gridStyle, hintStyle, tableWrapStyle, tableStyle, thStyle, tdStyle, numStyle } from './ledgerUi';
@@ -39,14 +40,14 @@ function CorrectionPanel({ target, material, lot, entries, myId, onSave, onClose
 
   const handleConfirm = () => {
     onSave(review.map(e => ({ kind: 'ledgerEntry', payload: e })));
-    onClose(`${target.entryDate} ${material?.name || ''} ${LEDGER_KIND_LABELS[target.kind]} 기록을 정정했습니다.`);
+    onClose(`${target.entryDate} ${material?.name || ''} ${entryKindLabel(target)} 기록을 정정했습니다.`);
   };
 
   return (
     <div style={{ padding: '12px 14px', borderRadius: '12px', border: '1px solid rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.06)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
       <strong>기록 정정</strong>
       <div style={{ fontSize: '0.86rem' }}>
-        {target.entryDate} · {material?.name} · {LEDGER_KIND_LABELS[target.kind]} {signedQty(target.quantity, unit)} · 로트 {lot?.lotNo || '—'}
+        {target.entryDate} · {material?.name} · {entryKindLabel(target)} {signedQty(target.quantity, unit)} · 로트 {lot?.lotNo || '—'}
       </div>
       <div style={hintStyle}>
         원래 기록은 그대로 두고, 같은 일자에 그 수량을 정확히 취소하는 정정 기록을 남깁니다. 바른 수량을 넣으면 그 값으로 새 기록도 함께 남깁니다.
@@ -56,7 +57,7 @@ function CorrectionPanel({ target, material, lot, entries, myId, onSave, onClose
         <Field label="정정 사유" required>
           <input type="text" className="form-control" value={form.reason} onChange={(e) => { const v = e.target.value; setForm(f => ({ ...f, reason: v })); setReview(null); }} placeholder="예: 수량 오기" />
         </Field>
-        <Field label={`바른 수량 (${baseUnitLabel(unit)})`} hint={`비우면 취소만 합니다. ${REPLACE_HINT[target.kind] || ''}`}>
+        <Field label={`바른 수량 (${baseUnitLabel(unit)})`} hint={`비우면 취소만 합니다. ${isTransferEntry(target) ? '실제로 가져간 양 (양수로 입력)' : (REPLACE_HINT[target.kind] || '')}`}>
           <input type="number" inputMode="decimal" step="any" className="form-control" value={form.replaceQty} onChange={(e) => { const v = e.target.value; setForm(f => ({ ...f, replaceQty: v })); setReview(null); }} />
         </Field>
       </div>
@@ -66,7 +67,7 @@ function CorrectionPanel({ target, material, lot, entries, myId, onSave, onClose
           title="이 정정을 저장할까요?"
           lines={review.map(e => (e.kind === 'correction'
             ? `정정 기록 ${signedQty(e.quantity, unit)} (원래 기록 취소) · 사유: ${e.reason}`
-            : `새 ${LEDGER_KIND_LABELS[e.kind]} 기록 ${signedQty(e.quantity, unit)}`))}
+            : `새 ${entryKindLabel(e)} 기록 ${signedQty(e.quantity, unit)}`))}
           onConfirm={handleConfirm}
           onCancel={() => setReview(null)}
         />
@@ -98,7 +99,7 @@ export default function EntryList({ catalog, materials, lots, entries, profilesB
   const entryById = useMemo(() => new Map(entries.map(e => [e.id, e])), [entries]);
   const target = correcting ? entryById.get(correcting) : null;
   const rows = useMemo(
-    () => entriesInPeriod(entries, { from, to, materialId, planId: planFilter }).filter(e => !kind || e.kind === kind),
+    () => entriesInPeriod(entries, { from, to, materialId, planId: planFilter }).filter(e => entryMatchesKind(e, kind)),
     [entries, from, to, materialId, planFilter, kind]
   );
 
@@ -133,7 +134,7 @@ export default function EntryList({ catalog, materials, lots, entries, profilesB
         <Field label="구분">
           <select className="form-control" value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="">전체</option>
-            {Object.entries(LEDGER_KIND_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            {ENTRY_KIND_FILTERS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
           </select>
         </Field>
       </div>
@@ -192,7 +193,7 @@ export default function EntryList({ catalog, materials, lots, entries, profilesB
                   <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{e.entryDate}</td>
                   <td style={tdStyle}>{m?.name || e.materialId}</td>
                   <td style={tdStyle}>
-                    <Badge tone={KIND_TONE[e.kind]}>{LEDGER_KIND_LABELS[e.kind] || e.kind}</Badge>
+                    <Badge tone={isTransferEntry(e) ? 'warn' : KIND_TONE[e.kind]}>{entryKindLabel(e)}</Badge>
                     {e.pending && <> <Badge tone="warn">전송 대기</Badge></>}
                     {isCorrected && <> <Badge tone="danger">정정됨</Badge></>}
                   </td>
@@ -203,7 +204,7 @@ export default function EntryList({ catalog, materials, lots, entries, profilesB
                   <td style={tdStyle}>{inspector && inspector !== writer ? `${inspector} / ${writer}` : writer}</td>
                   <td style={tdStyle}>
                     {e.reason || '—'}
-                    {original && <div style={{ ...hintStyle, whiteSpace: 'nowrap' }}>취소한 기록: {original.entryDate} {LEDGER_KIND_LABELS[original.kind]} {signedQty(original.quantity, unit)}</div>}
+                    {original && <div style={{ ...hintStyle, whiteSpace: 'nowrap' }}>취소한 기록: {original.entryDate} {entryKindLabel(original)} {signedQty(original.quantity, unit)}</div>}
                   </td>
                   {canAdjust && (
                     <td style={tdStyle}>

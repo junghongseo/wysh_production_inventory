@@ -52,6 +52,32 @@ export const LEDGER_KIND_LABELS = {
   reject: '부적합·반품'
 };
 
+// 반출: 생산이 아닌 다른 곳(원료를 함께 쓰는 다른 브랜드 등)으로 가져간 양.
+// DB 에는 사용(use) 기록에 출처 'transfer' 로 남기고, 반출처·메모는 사유 칸에 "반출처 · 메모" 로 적는다.
+export const TRANSFER_SOURCE = 'transfer';
+export const isTransferEntry = (e) => e?.kind === 'use' && e?.source === TRANSFER_SOURCE;
+
+/** 기록의 구분 이름 (사용 중 반출은 "반출") */
+export const entryKindLabel = (e) => (isTransferEntry(e) ? '반출' : (LEDGER_KIND_LABELS[e?.kind] || e?.kind || ''));
+
+/** 기록 조회 "구분" 거르기 항목. 'use' 는 반출을 뺀 생산 사용만, 'transfer' 는 반출만 */
+// (상수 목록으로 둔다: 계산식으로 만들면 사용량 제안 Edge Function 묶음에 딸려 들어가 다시 배포해야 한다)
+export const ENTRY_KIND_FILTERS = [
+  { value: 'opening', label: '기초 재고' },
+  { value: 'receipt', label: '입고' },
+  { value: 'use', label: '사용' },
+  { value: 'transfer', label: '반출' },
+  { value: 'adjust', label: '실사 조정' },
+  { value: 'correction', label: '정정' },
+  { value: 'reject', label: '부적합·반품' }
+];
+export const entryMatchesKind = (e, key) => {
+  if (!key) return true;
+  if (key === 'transfer') return isTransferEntry(e);
+  if (key === 'use') return e.kind === 'use' && !isTransferEntry(e);
+  return e.kind === key;
+};
+
 // 수량 합산의 소수 오차 정리 (0.1 + 0.2 같은 값)
 export const roundQty = (n) => Math.round(Number(n) * 1000) / 1000;
 
@@ -651,6 +677,10 @@ export const validateCorrection = (target, form, { entries = [], material = null
  */
 export const buildCorrection = (target, form, { newId, userId = null }) => {
   const reason = String(form.reason || '').trim();
+  // 반출의 바른 기록은 반출처(사유 첫 칸)를 그대로 가져간다
+  const replaceReason = isTransferEntry(target) && target.reason
+    ? `${transferDestinationOf(target)} · 정정: ${reason}`
+    : `정정: ${reason}`;
   const base = {
     materialId: target.materialId,
     lotId: target.lotId,
@@ -662,7 +692,7 @@ export const buildCorrection = (target, form, { newId, userId = null }) => {
   };
   const out = [{ ...base, id: newId(), kind: 'correction', quantity: roundQty(-target.quantity), reason, correctsId: target.id }];
   if (!isBlank(form.replaceQty)) {
-    out.push({ ...base, id: newId(), kind: target.kind, quantity: signedQuantityFor(target.kind, form.replaceQty), reason: `정정: ${reason}` });
+    out.push({ ...base, id: newId(), kind: target.kind, quantity: signedQuantityFor(target.kind, form.replaceQty), reason: replaceReason });
   }
   return out;
 };
@@ -811,7 +841,7 @@ export const monthlyLedger = (material, lots = [], entries = [], month = '', nam
       id: e.id,
       date: e.entryDate,
       kind: e.kind,
-      kindLabel: LEDGER_KIND_LABELS[e.kind] || e.kind,
+      kindLabel: entryKindLabel(e),
       quantity: roundQty(e.quantity),
       balance,
       lotNo: lot?.lotNo || '',
@@ -1102,6 +1132,62 @@ export const buildUsage = (form, { planId, source, sourceId = null, newId, userI
   });
   const confirmation = { id: newId(), planId, source, sourceId, usageDate: form.date, lines, createdBy: userId };
   return { entries, confirmation };
+};
+
+// --- 반출 (다른 브랜드 등으로 가져간 양) ------------------------------------------------
+
+/** 반출 기록의 반출처 (사유 "반출처 · 메모" 의 첫 칸) */
+export const transferDestinationOf = (e) => String(e?.reason || '').split(' · ')[0].trim();
+
+/** 반출처 사유 칸: "반출처" 또는 "반출처 · 메모" */
+export const transferReason = (destination, memo = '') =>
+  [String(destination || '').trim(), String(memo || '').trim()].filter(Boolean).join(' · ');
+
+/** 전에 쓴 반출처 (최근 순, 중복 없음) — 입력 칸 자동 완성용 */
+export const recentTransferDestinations = (entries = []) => {
+  const seen = new Set();
+  return entries
+    .filter(isTransferEntry)
+    .sort((a, b) => compareEntries(b, a))
+    .map(transferDestinationOf)
+    .filter(d => d && !seen.has(d) && seen.add(d));
+};
+
+/**
+ * 반출 입력 검사.
+ * form: { date, materialId, destination, memo, allocations: [{ lotId, qty }] } (qty 는 기본 단위)
+ */
+export const validateTransfer = (form, material, { startDate = null, today = '' } = {}) => {
+  const errors = [];
+  if (!startDate) errors.push('수불부 시작일(기초 재고)이 없어 반출을 기록할 수 없습니다. 기초 재고부터 입력하세요.');
+  if (!form.date) errors.push('반출일을 입력하세요.');
+  else {
+    if (startDate && form.date < startDate) errors.push(`반출일이 수불부 시작일(${startDate})보다 빠릅니다.`);
+    if (today && form.date > today) errors.push('반출일은 오늘 이후로 입력할 수 없습니다.');
+  }
+  if (!material) errors.push('원료를 고르세요.');
+  if (!String(form.destination || '').trim()) errors.push('반출처(예: 머드스콘)를 입력하세요.');
+  const allocs = form.allocations || [];
+  if (allocs.some(a => isBlank(a.qty) || !Number.isFinite(Number(a.qty)) || Number(a.qty) < 0)) {
+    errors.push('로트별 반출량은 0 이상 숫자로 입력하세요.');
+  } else if (material && !(allocs.reduce((s, a) => s + Number(a.qty), 0) > 0)) {
+    errors.push(allocs.length === 0
+      ? '이 날짜에 뺄 수 있는 로트가 없습니다. 입고·기초 재고를 먼저 확인하세요.'
+      : '반출량을 0보다 크게 입력하세요.');
+  }
+  return errors;
+};
+
+/** 반출 → 로트마다 사용 기록(음수, 출처 transfer). 생산계획과는 묶지 않는다 */
+export const buildTransfer = (form, material, { newId, userId = null }) => {
+  const reason = transferReason(form.destination, form.memo);
+  return (form.allocations || [])
+    .map(a => ({ lotId: a.lotId, qty: roundQty(a.qty) }))
+    .filter(a => a.qty > 0)
+    .map(a => ({
+      id: newId(), materialId: material.id, lotId: a.lotId, entryDate: form.date, kind: 'use',
+      quantity: -a.qty, source: TRANSFER_SOURCE, sourceId: null, planId: null, reason, createdBy: userId
+    }));
 };
 
 /**
