@@ -317,8 +317,10 @@ REVOKE ALL ON FUNCTION public.rnd_tasting_requests() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.rnd_tasting_requests() TO authenticated;
 REVOKE ALL ON FUNCTION public.rnd_has_my_feedback(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.rnd_has_my_feedback(uuid) TO authenticated;
--- 트리거(SECURITY DEFINER) 안에서만 쓴다
+-- 트리거(SECURITY DEFINER) 안에서만 쓴다. 트리거는 실행 권한 없이도 동작하므로 API(rpc)로는 열지 않는다.
 REVOKE ALL ON FUNCTION public.rnd_version_has_feedback(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.rnd_guard_project(), public.rnd_guard_version(),
+  public.rnd_close_previous_tastings(), public.rnd_guard_feedback() FROM PUBLIC, anon, authenticated;
 
 -- 4. 원재료 목록(단가 없음): 개발 권한자도 읽는다 ------------------------------
 CREATE OR REPLACE FUNCTION public.material_catalog()
