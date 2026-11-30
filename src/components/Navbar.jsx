@@ -186,6 +186,21 @@ const Navbar = ({ activeTab, setActiveTab, onOpenAppSettings, appSettingsModalOp
           )}
         </button>
       )}
+      {showTab('rnd-view') && (
+        <button
+          className={`nav-tab ${activeTab === 'rnd-view' ? 'active' : ''}`}
+          id="tab-rnd"
+          onClick={() => setActiveTab('rnd-view')}
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 3h6"></path>
+            <path d="M10 3v6.5L4.6 18.4A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.4-2.6L14 9.5V3"></path>
+            <line x1="7.5" y1="15" x2="16.5" y2="15"></line>
+          </svg>
+          <span className="nav-label">제품 개발</span>
+          <span className="nav-label-short">개발</span>
+        </button>
+      )}
       {isAdmin && (
         <button
           className={`nav-tab nav-tab-admin ${activeTab === 'team-view' ? 'active' : ''}`}

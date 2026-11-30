@@ -29,6 +29,7 @@ const RecipesView = lazy(() => import('./components/RecipesView'));
 const ReportsView = lazy(() => import('./components/ReportsView'));
 const OrderView = lazy(() => import('./components/OrderView'));
 const LedgerView = lazy(() => import('./components/LedgerView'));
+const RndView = lazy(() => import('./components/RndView'));
 const TeamManagementView = lazy(() => import('./components/team/TeamManagementView'));
 
 const ViewFallback = () => (
@@ -519,6 +520,12 @@ const App = () => {
               focus={ledgerFocus}
               onOpenPriceTable={canViewTab(profile, 'recipes-view') ? () => { setRecipesSubTab('material_costs'); setActiveTab('recipes-view'); } : null}
             />
+          )}
+        </section>
+
+        <section className={`tab-content ${activeTab === 'rnd-view' ? 'active' : ''}`} id="rnd-view">
+          {activeTab === 'rnd-view' && (
+            <RndView />
           )}
         </section>
 

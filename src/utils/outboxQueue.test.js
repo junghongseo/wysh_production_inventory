@@ -80,6 +80,14 @@ console.log('\n[applyOutbox]');
 }
 assert(applyOutbox({ plans: [{ id: 'P-1' }] }, []).plans.length === 1, '대기열이 비면 그대로');
 
+{
+  let q = enqueue([], { kind: 'rndProject', key: 'rp1', op: 'upsert', payload: { id: 'rp1' } }, 1);
+  q = enqueue(q, { kind: 'rndVersion', key: 'rv1', op: 'upsert', payload: { id: 'rv1', projectId: 'rp1' } }, 2);
+  q = enqueue(q, { kind: 'rndVersion', key: 'rv2', op: 'upsert', payload: { id: 'rv2', projectId: 'other' } }, 3);
+  q = enqueue(q, { kind: 'rndProject', key: 'rp1', op: 'delete' }, 4);
+  assert(q.length === 2 && q[0].op === 'delete' && q[1].key === 'rv2', '개발 프로젝트 삭제: 그 프로젝트의 대기 중인 버전 저장은 버림');
+}
+
 console.log('\n[isRetryableError]');
 assert(isRetryableError({ message: 'TypeError: Failed to fetch', code: '' }) === true, '네트워크 끊김');
 assert(isRetryableError({ message: 'Load failed' }) === true, '사파리 네트워크 오류');
