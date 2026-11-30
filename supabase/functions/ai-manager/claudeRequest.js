@@ -1,26 +1,12 @@
 // Claude 요청을 만드는 순수 함수들 (Edge Function 과 테스트가 함께 쓴다)
 
-// 화면에서 고를 수 있는 모델. 기본은 가장 싸고 빠른 Haiku.
-export const CLAUDE_MODELS = {
-  haiku: 'claude-haiku-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  opus: 'claude-opus-5-5',
-};
-export const DEFAULT_MODEL_KEY = 'haiku';
+// AI 생산매니저는 비용 때문에 Haiku 5.5 만 쓴다 (클라이언트가 보낸 모델 값은 무시)
+export const CLAUDE_MODEL = 'claude-haiku-5-5';
 
-// 거절(refusal) 시 서버가 다른 모델로 이어서 답하게 하는 기능은 Sonnet·Opus 5.5 만 지원한다.
-export const supportsServerFallback = (modelKey) => modelKey === 'sonnet' || modelKey === 'opus';
-
-export const resolveModel = (modelKey) => {
-  const key = Object.prototype.hasOwnProperty.call(CLAUDE_MODELS, modelKey) ? modelKey : DEFAULT_MODEL_KEY;
-  return { key, id: CLAUDE_MODELS[key] };
-};
-
-// 사고 강도 → Claude effort. 값이 없거나 이상하면 브리핑은 high, 대화는 medium.
-export const resolveEffort = (thinkingLevel, type) => {
-  if (['low', 'medium', 'high'].includes(thinkingLevel)) return thinkingLevel;
-  return type === 'briefing' ? 'high' : 'medium';
-};
+// 사고 깊이(effort)는 화면에서 고르지 않고 고정한다 (2026-11-30 실측 기준).
+// - 대화: medium. low 와 품질·비용 차이가 작고, high 는 분석 질문에서 100초를 넘겨 Edge Function 이 546 으로 끊겼다.
+// - 브리핑: high. 품질이 가장 좋았다(약 2분 걸림).
+export const resolveEffort = (type) => (type === 'briefing' ? 'high' : 'medium');
 
 // DB 대화 기록(최신순) → Claude messages.
 // - 저장된 역할은 'user' / 'assistant' / 예전 Gemini 시절의 'model' 이 섞여 있다

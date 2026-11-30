@@ -449,7 +449,7 @@ export const deleteReportFromSupabase = async (id) => {
 
 // AI Manager Edge Function Calling & Event Functions
 // model: 'haiku'(기본) | 'sonnet' | 'opus' — API 키는 서버(Edge Function Secret)에만 둔다
-export const sendAIManagerMessage = async (userMessage, type = 'chat', sessionId = null, sessionTitle = null, thinkingLevel = 'medium', model = 'haiku') => {
+export const sendAIManagerMessage = async (userMessage, type = 'chat', sessionId = null, sessionTitle = null) => {
   if (!supabase) {
     throw new Error("Supabase 클라이언트가 초기화되지 않았습니다.");
   }
@@ -457,7 +457,7 @@ export const sendAIManagerMessage = async (userMessage, type = 'chat', sessionId
   try {
     // Supabase Edge Function 'ai-manager' 호출
     const { data, error } = await supabase.functions.invoke('ai-manager', {
-      body: { userMessage, type, sessionId, sessionTitle, thinkingLevel, model }
+      body: { userMessage, type, sessionId, sessionTitle }
     });
 
     if (error) {
