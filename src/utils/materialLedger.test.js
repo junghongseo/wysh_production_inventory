@@ -13,7 +13,9 @@ import {
   suggestFermentationUsage, suggestBottlingUsage, suggestSemiUsage, suggestUsageFor, bottledCounts, usableLots, allocateLots, overdrawnLots, validateUsage, buildUsage, usageStatus, plansWithUsage,
   rowToConfirmation, confirmationToRow, USAGE_LINE_STATUS,
   usageBaseDate, pendingUsages, summarizePendingUsages, usageRecheckNeeded,
-  shippingPlanId, isShippingPlanId, shippingUsagePlan
+  shippingPlanId, isShippingPlanId, shippingUsagePlan,
+  isTransferEntry, entryKindLabel, ENTRY_KIND_FILTERS, entryMatchesKind, transferDestinationOf, transferReason,
+  recentTransferDestinations, validateTransfer, buildTransfer
 } from './materialLedger.js';
 import { FEATURE_PERMISSIONS, MENU_PERMISSIONS, can } from './permissions.js';
 
@@ -586,6 +588,66 @@ assert(cRow.plan_id === 'plan1' && cRow.usage_date === '2026-12-01' && cRow.line
 const back = rowToConfirmation({ ...cRow, created_at: 't' });
 assert(back.lines[0].materialId === 'm1' && back.lines[0].quantity === 550.5 && back.lines[2].status === USAGE_LINE_STATUS.noLot && back.createdAt === 't', 'DB 행 → 화면');
 assert(rowToConfirmation({ id: 'x', lines: null }).lines.length === 0, '줄 없는 행');
+}
+
+{
+console.log('\n[반출]');
+const milk = { id: 'skim', name: '탈지분유', unit: 'kg', packageQty: 25 };
+let n = 0;
+const ids = () => `T${++n}`;
+const tLots = [
+  { id: 'L1', materialId: 'skim', status: 'accepted', receivedDate: '2026-11-01', expiryDate: '2027-03-01', lotNo: 'A' },
+  { id: 'L2', materialId: 'skim', status: 'accepted', receivedDate: '2026-11-10', expiryDate: '2027-01-01', lotNo: 'B' }
+];
+const tEntries = [
+  { id: 'o1', materialId: 'skim', lotId: 'L1', entryDate: '2026-11-01', kind: 'opening', quantity: 10000, createdAt: '1' },
+  { id: 'o2', materialId: 'skim', lotId: 'L2', entryDate: '2026-11-10', kind: 'receipt', quantity: 3000, createdAt: '2' }
+];
+// 소비기한 빠른 L2 부터: 3000 + 1500
+const { allocations } = allocateLots(4500, usableLots('skim', tLots, tEntries, '2026-12-01'));
+assert(allocations.map(a => `${a.lotId}:${a.qty}`).join() === 'L2:3000,L1:1500', '기존 로트 배정(소비기한 빠른 순)을 그대로 씀');
+const tForm = { date: '2026-12-01', materialId: 'skim', destination: ' 머드스콘 ', memo: '소분실', allocations };
+const ctx = { startDate: '2026-11-01', today: '2026-12-01' };
+assert(validateTransfer(tForm, milk, ctx).length === 0, '바른 반출 입력');
+assert(validateTransfer({ ...tForm, destination: '  ' }, milk, ctx).some(e => e.includes('반출처')), '반출처 필수');
+assert(validateTransfer(tForm, milk, { ...ctx, startDate: null }).some(e => e.includes('시작일')), '기초 재고 없으면 막음');
+assert(validateTransfer({ ...tForm, date: '2026-10-31' }, milk, ctx).some(e => e.includes('시작일')), '시작일 이전 막음');
+assert(validateTransfer({ ...tForm, date: '2026-12-02' }, milk, ctx).some(e => e.includes('오늘 이후')), '미래 날짜 막음');
+assert(validateTransfer({ ...tForm, allocations: [{ lotId: 'L1', qty: 0 }] }, milk, ctx).some(e => e.includes('0보다')), '반출량 0 막음');
+assert(validateTransfer({ ...tForm, allocations: [{ lotId: 'L1', qty: -1 }] }, milk, ctx).some(e => e.includes('0 이상')), '음수 막음');
+assert(validateTransfer({ ...tForm, allocations: [] }, milk, ctx).some(e => e.includes('로트가 없습니다')), '뺄 로트 없음');
+assert(validateTransfer(tForm, null, ctx).some(e => e.includes('원료')), '원료 필수');
+
+const built = buildTransfer({ ...tForm, allocations: [...allocations, { lotId: 'L3', qty: 0 }] }, milk, { newId: ids, userId: 'u1' });
+assert(built.length === 2, '0 인 로트는 기록하지 않음');
+assert(built.every(e => e.kind === 'use' && e.source === 'transfer' && e.planId === null && e.createdBy === 'u1' && e.entryDate === '2026-12-01'), '사용 기록 + 출처 반출, 생산계획 없음');
+assert(built[0].quantity === -3000 && built[1].quantity === -1500, '나감은 음수');
+assert(built[0].reason === '머드스콘 · 소분실', '사유 = 반출처 · 메모');
+assert(transferReason('머드스콘', '') === '머드스콘', '메모 없으면 반출처만');
+assert(entryToRow(built[0]).source === 'transfer', 'DB 행에 출처 반출');
+
+console.log('\n[반출 표시·거르기]');
+const prodUse = { id: 'p', kind: 'use', source: 'fermentation', quantity: -1 };
+assert(isTransferEntry(built[0]) && !isTransferEntry(prodUse), '반출 기록 구분');
+assert(entryKindLabel(built[0]) === '반출' && entryKindLabel(prodUse) === '사용' && entryKindLabel({ kind: 'adjust' }) === '실사 조정', '구분 이름');
+assert(entryMatchesKind(built[0], 'transfer') && !entryMatchesKind(prodUse, 'transfer'), '반출만 거르기');
+assert(entryMatchesKind(prodUse, 'use') && !entryMatchesKind(built[0], 'use'), '"사용"에는 반출을 넣지 않음');
+assert(entryMatchesKind(built[0], '') && ENTRY_KIND_FILTERS.some(f => f.value === 'transfer' && f.label === '반출'), '전체 · 반출 항목');
+assert(Object.entries(LEDGER_KIND_LABELS).every(([k, l]) => ENTRY_KIND_FILTERS.some(f => f.value === k && f.label === l)), '거르기 항목이 모든 구분을 포함');
+assert(lastStocktakeDate([...tEntries, ...built]) === null, '반출은 실사로 세지 않음 (월 1회 실사 알림 유지)');
+
+const withT = [...tEntries, ...built.map((e, i) => ({ ...e, createdAt: `3${i}` }))];
+const rep = monthlyLedger(milk, tLots, withT, '2026-12', (id) => id);
+assert(rep.rows.every(r => r.kindLabel === '반출') && rep.totalOut === 4500 && rep.closing === 8500, '월간 수불부에 반출로 나오고 나감에 합산');
+assert(recentTransferDestinations([...withT, { ...built[0], id: 'z', reason: '다른 곳', createdAt: '9' }, prodUse]).join() === '다른 곳,머드스콘', '전에 쓴 반출처 (최근 순, 중복 없음)');
+
+const fix = buildCorrection({ ...built[0], createdAt: '30' }, { reason: '저울 오차', replaceQty: '2800' }, { newId: ids, userId: 'u2' });
+assert(fix[1].kind === 'use' && fix[1].source === 'transfer' && fix[1].quantity === -2800, '반출 정정 → 바른 반출 기록');
+assert(fix[1].reason === '머드스콘 · 정정: 저울 오차' && transferDestinationOf(fix[1]) === '머드스콘', '정정해도 반출처 유지');
+assert(buildCorrection(prodUse, { reason: 'x', replaceQty: '2' }, { newId: ids })[1].reason === '정정: x', '생산 사용 정정 사유는 그대로');
+
+const phase = readFileSync(fileURLToPath(new URL('../../supabase_material_ledger_transfer_migration.sql', import.meta.url)), 'utf8');
+assert(/source IN \([^)]*'transfer'/.test(phase), '마이그레이션이 출처 transfer 를 허용');
 }
 if (totalFailed > 0) {
   console.error(`\n💥 FAILED: ${totalFailed}, Passed: ${totalPassed}`);
