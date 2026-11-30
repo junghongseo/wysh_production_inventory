@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { getTodayStr } from '../../utils/date';
 import {
   INSPECTION_ITEMS, isRejected, validateReceipt, buildReceipt, inputToBase, nextInternalLotNo,
-  priceDiffers, formatQty, baseUnitLabel
+  priceDiffers, formatQty, baseUnitLabel, expiryRequired
 } from '../../utils/materialLedger';
 import { Field, ChipGroup, ErrorList, SaveReview, MaterialSelect, cardStyle, gridStyle, hintStyle, formatWon, packageLabel } from './ledgerUi';
 import { newLedgerId } from './useLedgerData';
@@ -93,7 +93,7 @@ export default function ReceiptForm({ materials, lots, startDate, profiles, myId
     review.rejected
       ? `검사 부적합 → 재고에 넣지 않음 (부적합·반품 기록, 사유: ${review.lot.rejectReason})`
       : `수량 ${formatQty(review.lot.receivedQty, material.unit)}`,
-    `로트 ${review.lot.lotNo}${review.lot.lotNoInternal ? ' (내부 번호)' : ''} · 소비기한 ${review.lot.expiryDate}${review.lot.manufacturedDate ? ` · 제조 ${review.lot.manufacturedDate}` : ''}`,
+    `로트 ${review.lot.lotNo}${review.lot.lotNoInternal ? ' (내부 번호)' : ''} · 소비기한 ${review.lot.expiryDate || '없음'}${review.lot.manufacturedDate ? ` · 제조 ${review.lot.manufacturedDate}` : ''}`,
     `공급처 ${review.lot.supplier || '—'} · 확인자 ${nameOf(review.lot.inspectedBy)}`,
     ...(canSeePrices ? [review.price ? `입고 단가 ${formatWon(review.price.priceVatInclusive)} (포장 1개, VAT 포함)` : (review.rejected ? '부적합 로트는 단가를 넣지 않습니다' : '단가 미입력 (나중에 재고 현황에서 입력)')] : [])
   ] : [];
@@ -133,7 +133,7 @@ export default function ReceiptForm({ materials, lots, startDate, profiles, myId
         <Field label="공급사 로트번호" hint={previewLotNo ? `비우면 내부 번호 ${previewLotNo}` : '비우면 내부 번호(원료코드-입고일-순번)를 붙입니다.'}>
           <input type="text" className="form-control" value={form.supplierLotNo} onChange={(e) => set({ supplierLotNo: e.target.value })} />
         </Field>
-        <Field label="소비기한" required>
+        <Field label="소비기한" required={expiryRequired(material)} hint={material && !expiryRequired(material) ? '부자재는 비워 둘 수 있습니다.' : null}>
           <input type="date" className="form-control" value={form.expiryDate} min={form.receivedDate || undefined} onChange={(e) => set({ expiryDate: e.target.value })} />
         </Field>
         <Field label="제조일자">

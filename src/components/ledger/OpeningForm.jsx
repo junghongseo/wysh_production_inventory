@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { getTodayStr } from '../../utils/date';
 import {
-  validateOpening, buildOpening, inputToBase, formatQty, baseUnitLabel, summarizeLots
+  validateOpening, buildOpening, expiryRequired, inputToBase, formatQty, baseUnitLabel, summarizeLots
 } from '../../utils/materialLedger';
 import { Field, ErrorList, SaveReview, MaterialSelect, cardStyle, gridStyle, hintStyle, tableWrapStyle, tableStyle, thStyle, tdStyle, numStyle, packageLabel } from './ledgerUi';
 import { newLedgerId } from './useLedgerData';
@@ -84,7 +84,7 @@ export default function OpeningForm({ materials, lots, entries, startDate, myId,
           <thead>
             <tr>
               <th style={thStyle}>로트번호</th>
-              <th style={thStyle}>소비기한 *</th>
+              <th style={thStyle}>소비기한{material && !expiryRequired(material) ? ' (부자재는 선택)' : ' *'}</th>
               <th style={thStyle}>제조일자</th>
               <th style={thStyle}>수량 *</th>
               <th style={thStyle} aria-label="줄 삭제"></th>
@@ -123,7 +123,7 @@ export default function OpeningForm({ materials, lots, entries, startDate, myId,
           title={`${material.name} 기초 재고를 저장할까요?`}
           lines={[
             `시작일 ${effectiveDate}${startDate ? '' : ' (이 저장으로 수불부 시작일이 정해집니다)'}`,
-            ...review.map(({ lot }) => `로트 ${lot.lotNo}${lot.lotNoInternal ? ' (내부 번호)' : ''} · 소비기한 ${lot.expiryDate} · ${formatQty(lot.receivedQty, material.unit)}`)
+            ...review.map(({ lot }) => `로트 ${lot.lotNo}${lot.lotNoInternal ? ' (내부 번호)' : ''} · 소비기한 ${lot.expiryDate || '없음'} · ${formatQty(lot.receivedQty, material.unit)}`)
           ]}
           onConfirm={handleConfirm}
           onCancel={() => setReview(null)}

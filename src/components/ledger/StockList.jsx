@@ -197,7 +197,7 @@ export default function StockList({ catalog, materials, lots, entries, prices, c
                                     <td style={tdStyle}>{lotStatus(l)}</td>
                                     <td style={tdStyle}>{l.receivedDate}</td>
                                     <td style={tdStyle}>
-                                      {l.expiryDate}
+                                      {l.expiryDate || '—'}
                                       {expiringByLot.has(l.id) && <> {expiryBadge(expiringByLot.get(l.id))}</>}
                                     </td>
                                     <td style={numStyle}>{formatQty(l.receivedQty, s.material.unit)}</td>
