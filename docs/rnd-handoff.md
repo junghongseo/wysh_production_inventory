@@ -21,7 +21,7 @@
     모두 남겨도 열린 요청이 있으면 흐린 "시식 N건 남김" 배지를 남겨 본인 피드백을 고칠 수 있게 했다.
     배지 수는 `src/components/rnd/tastingStore.js`(RPC). 주기 동기화 끝에 `WyshContext`가 다시 세게 한다.
   - "먼저 보지 않기"는 계정이 하나라 화면에서는 못 보고, SQL 점검(되돌리기)으로만 확인했다.
-- **R4 (배합표 등록)**: 브랜치 `feat/rnd-r4-register`. DB 스키마 변경 없음(R1의 `registered_product_id` 사용).
+- **R4 (배합표 등록)**: PR #51 머지 완료(브랜치 `feat/rnd-r4-register`). DB 스키마 변경 없음(R1의 `registered_product_id` 사용).
   - `npm test`·`npm run build` 통과, 2026-12-01 3002번에서 `test.worker`로 화면 확인 완료(모바일 폭 포함).
     막힘 안내(원재료 없음·합계 95%) → 등록 → 운영 DB에서 제품·레시피·프로젝트 연결·완료 확인 → 새로고침 뒤 "배합표 제품" 표시·등록 버튼 사라짐
     → 배합표 탭에서 제품 원가가 예상 원가와 같음 → 배합표에서 제품 삭제(연결이 DB에서 자동으로 비고 등록 버튼이 다시 보임) → 프로젝트 삭제. 확인용 데이터는 남기지 않았다.
@@ -32,7 +32,7 @@
   - 저장 순서: `addProduct`(product 대기열) → `rndRegister`(프로젝트에 제품 연결 + 완료). 연결은 일반 프로젝트 저장과 따로 보내며,
     서버에서 `registered_product_id`가 비어 있을 때만 바꾼다(다른 기기의 먼저 한 등록을 덮어쓰지 않음. 이 경우 이쪽 제품은 배합표에 남아 직접 지워야 함).
     코드: `src/utils/rnd.js`(registrationBlockers·buildRegisteredProduct·validateRegistration), `src/components/rnd/RegisterPanel.jsx`.
-- **다음 단계**: R4 머지 뒤 1단계 완료. 2단계(AI 추천)는 새 세션에서 PR 나누기를 설계 문서 8장에 적어 승인받고 시작한다.
+- **1단계 완료** (2026-12-01, R1~R4 모두 머지). **다음 단계**: 2단계(AI 추천)는 새 세션에서 PR 나누기를 설계 문서 8장에 적어 승인받고 시작한다.
 - 2단계(AI 추천)는 1단계가 끝난 뒤. Sonnet 5.5 기본, 실제 프로젝트 2~3개로 Opus 5.5와 비교해 사용자가 모델을 고른다.
 
 ## 새 계정에서 준비할 것
