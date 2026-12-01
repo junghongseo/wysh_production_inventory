@@ -13,6 +13,8 @@ import {
   newFirstVersion, copyVersion, canDeleteProject, defaultUnitWeight
 } from '../utils/rnd';
 
+// 아래쪽 여백: 오른쪽 아래 AI 매니저 버튼이 마지막 버튼(만들기·저장)을 가리지 않게
+const rootStyle = { display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '80px' };
 const STATUS_TONE = { active: 'ok', on_hold: 'warn', done: 'muted', dropped: 'danger' };
 
 export default function RndView() {
@@ -124,7 +126,7 @@ export default function RndView() {
 
   if (missing) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div style={rootStyle}>
         {header}
         <div className="glass-card" style={{ padding: '18px', borderRadius: '12px' }}>개발 기록 표가 아직 서버에 없습니다. 관리자에게 DB 적용을 요청하세요.</div>
       </div>
@@ -134,7 +136,7 @@ export default function RndView() {
   // 새 프로젝트
   if (editing === 'new') {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div style={rootStyle}>
         {header}
         <ProjectForm isNew myId={myId} profiles={profiles} baseProducts={baseProducts} canSeeCost={canSeeCost} onSave={handleSaveProject} onCancel={() => setEditing(null)} />
       </div>
@@ -147,7 +149,7 @@ export default function RndView() {
     const base = selected.baseProductId ? products.find(p => p.id === selected.baseProductId) : null;
     const newestFirst = selectedVersions.slice().reverse();
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div style={rootStyle}>
         {header}
         {errorBox}
         <div>
@@ -228,7 +230,7 @@ export default function RndView() {
     { value: 'all', label: `전체 ${counts.all}` }
   ];
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div style={rootStyle}>
       {header}
       {errorBox}
       <ChipGroup ariaLabel="프로젝트 상태 필터" options={filterOptions} value={statusFilter} onChange={setStatusFilter} />
