@@ -33,7 +33,7 @@ const reportPushError = (label, err) => {
 // 저장·삭제 결과. 저장 대기열(outbox)이 이 값을 보고 대기열에서 빼거나 다시 보낸다.
 //   { ok: true } | { ok: false, retryable: true } (네트워크 등, 나중에 다시) | { ok: false, retryable: false } (권한·데이터 오류, 버림)
 const OK = { ok: true };
-const settle = (label, error) => {
+export const settle = (label, error) => {
   if (!error) return OK;
   if (isRetryableError(error)) {
     console.warn(`${label} (잠시 후 다시 보냄)`, error);
