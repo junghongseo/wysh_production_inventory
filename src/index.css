@@ -39,6 +39,13 @@
     padding: 0;
 }
 
+/* 모바일 브라우저의 글자 자동 확대(폰트 부스팅) 끄기.
+   화면보다 넓은 줄(전광판 등)의 글자가 기기마다 제멋대로 커지는 것을 막는다. */
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
 body {
     background-color: var(--bg-primary);
     color: var(--text-primary);
@@ -1839,12 +1846,30 @@ button svg * {
   font-weight: 600;
 }
 
+/* 트랙 = 같은 묶음 두 개. -50% 이동 후 처음으로 돌아가도 화면이 똑같아 끊김이 없다.
+   폭은 내용만큼(max-content)이라 화면 폭에 따라 달라지지 않는다. */
 .wysh-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: bannerMarquee 30s linear infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.wysh-marquee-group {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.wysh-marquee-item {
   display: inline-flex;
   align-items: center;
-  gap: 24px;
-  animation: bannerMarquee 30s linear infinite;
-  padding-left: 100%;
+  flex-shrink: 0;
+}
+
+.wysh-marquee-item .ticker-separator {
+  padding: 0 24px;
 }
 
 .ticker-separator {
@@ -1853,8 +1878,12 @@ button svg * {
 }
 
 @keyframes bannerMarquee {
-  0% { transform: translateX(0); }
-  100% { transform: translateX(-100%); }
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wysh-marquee-track { animation-duration: 120s !important; }
 }
 
 

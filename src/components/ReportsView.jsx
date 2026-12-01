@@ -457,7 +457,7 @@ const ReportsView = ({ onOpenLedgerEntries = null }) => {
     }
 
     if (!workerName.trim()) {
-      alert('확인자 서명을 작성해주세요.');
+      alert('작성자 서명을 작성해주세요.');
       return;
     }
 
@@ -887,7 +887,7 @@ const ReportsView = ({ onOpenLedgerEntries = null }) => {
             {activeReportType !== 'sensory' && (
               <div className="form-group" style={{ marginTop: '8px' }}>
                 <label htmlFor="report-worker-name" style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>
-                  {activeReportType === 'bottling' ? '4. 작업 확인자 서명' : (activeReportType === 'whey_separation' ? '7. 확인자 서명' : '3. 확인자 서명')}
+                  {activeReportType === 'bottling' ? '4. 작성자 서명' : (activeReportType === 'whey_separation' ? '7. 작성자 서명' : '3. 작성자 서명')}
                 </label>
                 <input 
                   type="text" 

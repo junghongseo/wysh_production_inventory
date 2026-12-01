@@ -1056,3 +1056,22 @@
         font-size: 13px !important;
     }
 }
+
+/* 상단 공지·전광판: 모바일에서는 글자를 PC의 80%로 */
+@media (max-width: 768px) {
+    .wysh-top-announcement-bar {
+        font-size: 0.656rem;
+    }
+
+    .wysh-marquee-ticker-bar {
+        font-size: 0.624rem;
+    }
+
+    .wysh-marquee-ticker-bar .ticker-separator {
+        font-size: 0.52rem;
+    }
+
+    .wysh-marquee-item .ticker-separator {
+        padding: 0 18px;
+    }
+}

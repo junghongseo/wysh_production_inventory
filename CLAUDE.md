@@ -12,7 +12,7 @@ UI 텍스트와 사용자 응대는 한국어로 한다.
 
 ## 구조
 - `src/App.jsx` — 탭 라우팅(캘린더/재고/배합표/보고서/주문), 모달, PWA 배지
-- `src/WyshContext.jsx` — 전역 상태 단일 소스. localStorage 즉시 저장 → Supabase push. Realtime 구독(이벤트는 잠시 모아 1회 동기화) + 주기 동기화(Realtime 연결 시 30초, 끊김·저장 대기 시 10초, 화면 숨김 시 쉼). 동기화는 `utils/syncScheduler.js` 로 한 번에 하나만 실행
+- `src/WyshContext.jsx` — 전역 상태 단일 소스. localStorage 즉시 저장 → Supabase push. Realtime 구독 + 주기 동기화. 동기화 주기와 실행 순서(한 번에 하나만)는 `utils/syncScheduler.js`가 정한다
 - `src/services/outbox.js` — 저장 대기열. 업무 데이터 저장·삭제는 여기를 거쳐 순서대로 전송되고, 네트워크 실패 시 남겨 두었다가 다시 보낸다. 동기화는 대기 중인 항목을 서버 값 위에 덮어 보여 준다 (`utils/outboxQueue.js`)
 - `src/services/supabaseService.js` — Supabase CRUD, `storageService.js` — localStorage
 - `src/utils/` — 순수 함수 (recipeCalculator, orderParser, stockUtils). UI와 분리 유지
