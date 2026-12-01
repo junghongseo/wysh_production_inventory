@@ -31,3 +31,6 @@ Thumbs.db
 .gemini/
 .agents/
 mcp.json
+
+# 세션 간 작업 현황판 (메인 체크아웃에만 두는 공유 메모)
+.claude/active-work.md
