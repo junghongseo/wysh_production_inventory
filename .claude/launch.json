@@ -8,6 +8,12 @@
       "port": 3000
     },
     {
+      "name": "wyshboard-dev-3002",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--", "--open=false", "--port", "3002", "--strictPort"],
+      "port": 3002
+    },
+    {
       "name": "wyshboard-prod-preview",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "preview", "--", "--port", "4173", "--strictPort"],

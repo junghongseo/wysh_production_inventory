@@ -8,6 +8,7 @@ import RecipeDrawer from './components/RecipeDrawer';
 import WyshThemeSwitcher from './components/WyshThemeSwitcher';
 import WyshTopBanner from './components/WyshTopBanner';
 import MobileAccountMenu from './components/MobileAccountMenu';
+import TastingBadge from './components/rnd/TastingBadge';
 import PlanRegistrationModal from './components/modals/PlanRegistrationModal';
 import ProductRegistrationModal from './components/modals/ProductRegistrationModal';
 import ModifyQtyModal from './components/modals/ModifyQtyModal';
@@ -363,6 +364,7 @@ const App = () => {
                     저장 대기 {pendingSaveCount}건
                   </span>
                 )}
+                <TastingBadge enabled={!!profile} />
               </div>
               <p className="brand-tagline" style={{ margin: '4px 0 0 0' }}>생산부터 재고까지, 위시의 모든 흐름을 한눈에</p>
               {dbError && (

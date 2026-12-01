@@ -42,8 +42,12 @@ export const enqueue = (queue, { kind, key, op, payload = null }, nextSeq) => {
       next = next.filter(e => !(e.kind === 'inventory' && planIds.includes(e.key)));
     }
     // 제품 개발 프로젝트 삭제: DB 에서 버전도 함께 지워지므로, 보내지 않은 그 프로젝트의 버전 저장은 버린다
+    // 시식 요청·피드백 대기 항목도 버린다 (payload 에 projectId·versionId 를 둔다)
     if (kind === 'rndProject') {
-      next = next.filter(e => !(e.kind === 'rndVersion' && e.payload?.projectId === key));
+      next = next.filter(e => !(['rndVersion', 'rndTasting', 'rndFeedback'].includes(e.kind) && e.payload?.projectId === key));
+    }
+    if (kind === 'rndVersion') {
+      next = next.filter(e => !(['rndTasting', 'rndFeedback'].includes(e.kind) && e.payload?.versionId === key));
     }
   }
 

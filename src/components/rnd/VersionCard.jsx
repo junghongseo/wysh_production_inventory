@@ -1,19 +1,29 @@
-// 시제품 버전 한 장: 레시피(잠금 표시), 메모, 예상 원가, 복사·삭제 (docs/rnd-design.md 3장, PR R2).
-// 시식 요청·피드백(R3)은 아직 없다. 시식 상태와 피드백 수는 보여 주기만 한다.
+// 시제품 버전 한 장: 레시피(잠금 표시), 메모, 예상 원가, 복사·삭제 (docs/rnd-design.md 3장, PR R2)
+// + 시식 요청·마감과 피드백 전체·항목별 평균 (4장, PR R3).
 import React, { useMemo, useState } from 'react';
 import { Badge, hintStyle, tableWrapStyle, tableStyle, thStyle, tdStyle, numStyle } from '../ledger/ledgerUi';
 import { formatWon } from '../recipes/costFormat';
 import RecipeEditor from './RecipeEditor';
+import FeedbackSummary from './FeedbackSummary';
 import {
-  isVersionLocked, canDeleteVersion, isBaseLine, recipeRatioSum, estimateVersionCost, TASTING_STATUS_LABEL
+  isVersionLocked, canDeleteVersion, isBaseLine, recipeRatioSum, estimateVersionCost, TASTING_STATUS_LABEL,
+  canOpenTasting, canCloseTasting
 } from '../../utils/rnd';
+
+const fmtDateTime = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 
 const TASTING_TONE = { none: 'muted', open: 'warn', closed: 'ok' };
 
 export default function VersionCard({
-  version, feedbackCount, pending, isLatest, products, baseProducts, materials, costMaterials, canSeeCost, targetCost,
-  unitWeight, onSave, onDelete, onCopy
+  version, feedback = [], pending, isLatest, products, baseProducts, materials, costMaterials, canSeeCost, targetCost,
+  unitWeight, onSave, onDelete, onCopy, onSetTasting, nameOf, myId
 }) {
+  const feedbackCount = feedback.length;
   const [editingRecipe, setEditingRecipe] = useState(false);
   const [memoDraft, setMemoDraft] = useState(null);
   const locked = isVersionLocked(version, feedbackCount);
@@ -54,6 +64,12 @@ export default function VersionCard({
         {locked && <Badge tone="danger" title="시식 요청을 보냈거나 피드백이 있는 버전은 레시피를 고칠 수 없습니다">🔒 레시피 잠김</Badge>}
         {pending && <Badge tone="warn">전송 대기</Badge>}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {canOpenTasting(version) && (
+            <button type="button" className="btn-primary" onClick={() => onSetTasting(version, 'open')}>시식 요청</button>
+          )}
+          {canCloseTasting(version) && (
+            <button type="button" className="btn-secondary" onClick={() => onSetTasting(version, 'closed')}>시식 마감</button>
+          )}
           <button type="button" className="btn-secondary" onClick={() => onCopy(version)}>이 버전 복사해서 새 버전</button>
           {deletable && (
             <button type="button" className="btn-secondary" style={{ color: '#b91c1c' }} onClick={() => onDelete(version)}>삭제</button>
@@ -128,6 +144,20 @@ export default function VersionCard({
             </span>
           )}
           <span style={{ ...hintStyle, marginTop: 0 }}>VAT 제외 원재료비, 부자재 제외</span>
+        </section>
+      )}
+
+      {(version.tastingStatus !== 'none' || feedbackCount > 0) && (
+        <section>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '0.9rem' }}>시식 피드백</strong>
+            {version.tastingOpenedAt && <span style={{ ...hintStyle, marginTop: 0 }}>요청 {fmtDateTime(version.tastingOpenedAt)}</span>}
+            {version.tastingClosedAt && <span style={{ ...hintStyle, marginTop: 0 }}>마감 {fmtDateTime(version.tastingClosedAt)}</span>}
+            {version.tastingStatus === 'open' && (
+              <span style={{ ...hintStyle, marginTop: 0 }}>팀원 화면 위쪽 "시식 요청" 배지로 피드백을 받는 중입니다.</span>
+            )}
+          </div>
+          <FeedbackSummary feedback={feedback} nameOf={nameOf} myId={myId} />
         </section>
       )}
 

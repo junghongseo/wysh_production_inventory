@@ -1,5 +1,5 @@
-// 제품 개발 탭 (docs/rnd-design.md, 1단계 PR R2): 프로젝트 목록·만들기·편집·상태 변경, 버전 만들기·복사·레시피·메모·예상 원가·삭제.
-// 데이터는 탭을 열 때 읽는다(rnd/useRndData). 시식 요청·피드백은 R3, 배합표 등록은 R4.
+// 제품 개발 탭 (docs/rnd-design.md, 1단계 PR R2·R3): 프로젝트 목록·만들기·편집·상태 변경, 버전 만들기·복사·레시피·메모·예상 원가·삭제,
+// 시식 요청·마감과 피드백 보기. 데이터는 탭을 열 때 읽는다(rnd/useRndData). 배합표 등록은 R4.
 import React, { useMemo, useState } from 'react';
 import { useAuth } from '../AuthContext';
 import { useWysh } from '../WyshContext';
@@ -24,8 +24,8 @@ export default function RndView() {
   const myId = user?.id || null;
 
   const {
-    projects, versions, pendingIds, feedbackCounts, missing, catalog, loading, error, reload,
-    saveProject, deleteProject, saveVersion, deleteVersion, pendingCount
+    projects, versions, pendingIds, feedbackCounts, feedbackByVersion, missing, catalog, loading, error, reload,
+    saveProject, deleteProject, saveVersion, deleteVersion, setTasting, pendingCount
   } = useRndData({ useCatalog: !canSeeCost });
 
   const [statusFilter, setStatusFilter] = useState('active');
@@ -97,6 +97,18 @@ export default function RndView() {
     const openTasting = selectedVersions.some(v => v.tastingStatus === 'open');
     if (openTasting && !window.confirm(`v${next.versionNo}을 만들면 이 프로젝트의 열린 시식 요청이 마감됩니다.\n계속할까요?`)) return;
     saveVersion(next);
+  };
+
+  const handleSetTasting = (version, status) => {
+    const msg = status === 'open'
+      ? `v${version.versionNo} 시식 요청을 보냅니다.
+로그인한 모든 팀원에게 "시식 요청" 배지가 뜨고, 이 버전의 레시피는 더 고칠 수 없습니다(메모는 가능).
+보낼까요?`
+      : `v${version.versionNo} 시식을 마감합니다.
+마감 뒤에는 새 피드백을 받거나 고칠 수 없습니다.
+마감할까요?`;
+    if (!window.confirm(msg)) return;
+    setTasting(version, status);
   };
 
   const handleDeleteVersion = (version) => {
@@ -205,7 +217,7 @@ export default function RndView() {
           <VersionCard
             key={v.id}
             version={v}
-            feedbackCount={feedbackCounts[v.id] || 0}
+            feedback={feedbackByVersion[v.id] || []}
             pending={pendingIds.has(v.id)}
             isLatest={v === latest}
             products={products}
@@ -218,6 +230,9 @@ export default function RndView() {
             onSave={saveVersion}
             onDelete={handleDeleteVersion}
             onCopy={handleCopy}
+            onSetTasting={handleSetTasting}
+            nameOf={nameOf}
+            myId={myId}
           />
         ))}
       </div>
@@ -258,6 +273,7 @@ export default function RndView() {
                   <strong style={{ fontSize: '1rem' }}>{p.name}</strong>
                   <Badge tone={STATUS_TONE[p.status]}>{RND_STATUS_LABEL[p.status]}</Badge>
                   {pendingIds.has(p.id) && <Badge tone="warn">전송 대기</Badge>}
+                  {vs.some(v => v.tastingStatus === 'open') && <Badge tone="warn">시식 중</Badge>}
                 </div>
                 {p.concept && <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{p.concept}</div>}
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'flex', flexWrap: 'wrap', gap: '2px 12px' }}>
