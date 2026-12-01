@@ -9,6 +9,7 @@ import { mergeShippingCharts } from './utils/syncMerge';
 import { applyOutbox, mergeQueues } from './utils/outboxQueue';
 import { enqueueSave, flushOutbox, getOutbox, getOutboxCount, subscribeOutbox } from './services/outbox';
 import { createSyncScheduler, shouldPoll } from './utils/syncScheduler';
+import { refreshTastingRequests } from './components/rnd/tastingStore';
 
 const { fetchAllRemoteData } = remote;
 
@@ -298,6 +299,8 @@ export const WyshProvider = ({ children }) => {
       lastSyncAtRef.current = Date.now();
       setIsDbConnected(true);
       setDbError(null);
+      // 시식 요청 배지는 전체 동기화 데이터에 넣지 않고 주기 동기화 때 RPC 로 다시 센다 (rnd-design 8장 R3)
+      refreshTastingRequests();
     } catch (e) {
       console.error("Failed to sync from Supabase:", e);
       setIsDbConnected(false);

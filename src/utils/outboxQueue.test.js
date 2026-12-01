@@ -87,6 +87,15 @@ assert(applyOutbox({ plans: [{ id: 'P-1' }] }, []).plans.length === 1, '대기�
   q = enqueue(q, { kind: 'rndProject', key: 'rp1', op: 'delete' }, 4);
   assert(q.length === 2 && q[0].op === 'delete' && q[1].key === 'rv2', '개발 프로젝트 삭제: 그 프로젝트의 대기 중인 버전 저장은 버림');
 }
+{
+  let q = enqueue([], { kind: 'rndTasting', key: 'rv1:open', op: 'upsert', payload: { versionId: 'rv1', projectId: 'rp1', status: 'open' } }, 1);
+  q = enqueue(q, { kind: 'rndFeedback', key: 'rv1', op: 'upsert', payload: { versionId: 'rv1', projectId: 'rp1' } }, 2);
+  q = enqueue(q, { kind: 'rndTasting', key: 'rv2:open', op: 'upsert', payload: { versionId: 'rv2', projectId: 'rp2', status: 'open' } }, 3);
+  let a = enqueue(q, { kind: 'rndProject', key: 'rp1', op: 'delete' }, 4);
+  assert(a.length === 2 && a[0].key === 'rv2:open', '개발 프로젝트 삭제: 그 프로젝트의 시식 요청·피드백 대기 항목도 버림');
+  let b = enqueue(q, { kind: 'rndVersion', key: 'rv2', op: 'delete' }, 4);
+  assert(b.length === 3 && !b.some(e => e.key === 'rv2:open'), '버전 삭제: 그 버전의 시식 요청 대기 항목은 버림');
+}
 
 console.log('\n[isRetryableError]');
 assert(isRetryableError({ message: 'TypeError: Failed to fetch', code: '' }) === true, '네트워크 끊김');

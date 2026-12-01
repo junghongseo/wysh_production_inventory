@@ -1,5 +1,6 @@
-// 제품 개발(R&D) 순수 로직 (docs/rnd-design.md 2·3·7장, PR R2).
-// UI·Supabase 와 분리한다. 화면은 src/components/RndView.jsx, 저장은 services/outbox.js 의 rndProject·rndVersion.
+// 제품 개발(R&D) 순수 로직 (docs/rnd-design.md 2·3·4·7장, PR R2·R3).
+// UI·Supabase 와 분리한다. 화면은 src/components/RndView.jsx·rnd/TastingModal.jsx,
+// 저장은 services/outbox.js 의 rndProject·rndVersion·rndTasting·rndFeedback.
 //
 // 버전 레시피 형식 (rnd_versions.base_product_id + ingredients jsonb)
 //   base_product_id: 베이스 제품 id (플레이버 제품의 baseProductId 와 같은 뜻)
@@ -21,7 +22,9 @@ export const RND_STATUS_LABEL = Object.fromEntries(RND_STATUSES.map(s => [s.key,
 export const TASTING_STATUS_LABEL = { none: '시식 요청 전', open: '시식 중', closed: '시식 마감' };
 
 // 저장 대기열 종류 (services/outbox.js PUSHERS 와 같은 키)
-export const RND_OUTBOX_KINDS = { rndProject: true, rndVersion: true };
+//   rndTasting: 시식 요청·마감. key = `${versionId}:${status}` (열기·마감이 한 항목으로 합쳐지지 않게)
+//   rndFeedback: 내 피드백. key = versionId (버전·작성자당 하나, 로그아웃 때 대기열을 비우므로 작성자는 나뿐)
+export const RND_OUTBOX_KINDS = { rndProject: true, rndVersion: true, rndTasting: true, rndFeedback: true };
 
 const num = (v) => {
   const n = parseFloat(v);
@@ -327,6 +330,117 @@ export const versionToRow = (v) => ({
   memo: String(v.memo || '')
 });
 
+// --- 시식 요청·피드백 (4장, PR R3) ------------------------------------------------
+
+/** 피드백 점수 항목 (rnd_feedback 열 이름 = key). hint: 1점·5점이 뜻하는 것 */
+export const FEEDBACK_ITEMS = [
+  { key: 'sweetness', label: '단맛', low: '약함', high: '강함' },
+  { key: 'acidity', label: '산미', low: '약함', high: '강함' },
+  { key: 'texture', label: '질감', low: '묽음', high: '되직함' },
+  { key: 'aroma', label: '향', low: '약함', high: '강함' },
+  { key: 'overall', label: '전체 만족도', low: '불만족', high: '만족' }
+];
+
+/** 시식 요청을 열 수 있는지: 요청 전이고 레시피가 있을 때 */
+export const canOpenTasting = (version) =>
+  !!version && (version.tastingStatus || 'none') === 'none' && (version.ingredients || []).length > 0;
+
+/** 시식 마감할 수 있는지: 시식 중일 때 */
+export const canCloseTasting = (version) => !!version && version.tastingStatus === 'open';
+
+const isScore = (v) => Number.isInteger(v) && v >= 1 && v <= 5;
+
+/** 피드백 입력 검사. 오류 문구 또는 null */
+export const validateFeedback = (f) => {
+  const missing = FEEDBACK_ITEMS.filter(it => !isScore(Number(f?.[it.key]))).map(it => it.label);
+  if (missing.length > 0) return `${missing.join(', ')} 점수를 고르세요.`;
+  return null;
+};
+
+export const rowToFeedback = (r) => ({
+  id: r.id || null,
+  versionId: r.version_id,
+  authorId: r.author_id,
+  sweetness: Number(r.sweetness) || 0,
+  acidity: Number(r.acidity) || 0,
+  texture: Number(r.texture) || 0,
+  aroma: Number(r.aroma) || 0,
+  overall: Number(r.overall) || 0,
+  comment: r.comment || '',
+  createdAt: r.created_at || null,
+  updatedAt: r.updated_at || null
+});
+
+/** 피드백 저장 행. (version_id, author_id) 가 같으면 덮어쓴다. id·시각은 DB 가 정한다 */
+export const feedbackToRow = (f) => {
+  const row = { version_id: f.versionId, author_id: f.authorId, comment: String(f.comment || '').trim() };
+  FEEDBACK_ITEMS.forEach(it => { row[it.key] = Number(f[it.key]); });
+  return row;
+};
+
+/** 항목별 평균(소수 첫째 자리까지 쓰도록 숫자 그대로). 피드백이 없으면 null */
+export const summarizeFeedback = (list = []) => {
+  const averages = {};
+  FEEDBACK_ITEMS.forEach(it => {
+    const scores = list.map(f => Number(f[it.key])).filter(isScore);
+    averages[it.key] = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+  });
+  return { count: list.length, averages };
+};
+
+/** 피드백 목록 → { [versionId]: [피드백…] } (수정 시각 오래된 순) */
+export const groupFeedbackByVersion = (list = []) => {
+  const out = {};
+  list.forEach(f => { (out[f.versionId] = out[f.versionId] || []).push(f); });
+  Object.values(out).forEach(arr => arr.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))));
+  return out;
+};
+
+/** rnd_tasting_requests() 한 줄 → 화면 객체 */
+export const rowToTastingRequest = (r) => ({
+  versionId: r.version_id,
+  projectId: r.project_id,
+  projectName: r.project_name || '',
+  concept: r.concept || '',
+  versionNo: Number(r.version_no) || 0,
+  openedAt: r.tasting_opened_at || null,
+  myFeedback: !!r.my_feedback
+});
+
+/**
+ * 시식 요청 목록 위에 저장 대기 중인 내 피드백·시식 상태 변경을 덮는다.
+ * - 보내는 중인 내 피드백이 있는 요청은 "남김"으로 본다
+ * - 보내는 중인 시식 마감은 목록에서 뺀다 (열기는 프로젝트 이름을 몰라 서버 조회 뒤에 나타난다)
+ */
+export const applyPendingTastings = (requests = [], queue = []) => {
+  const fed = new Set(queue.filter(e => e.kind === 'rndFeedback' && e.op === 'upsert').map(e => e.key));
+  const closed = new Set(queue.filter(e => e.kind === 'rndTasting' && e.payload?.status === 'closed').map(e => e.payload.versionId));
+  const deleted = new Set(queue.filter(e => e.kind === 'rndVersion' && e.op === 'delete').map(e => e.key));
+  return requests
+    .filter(r => !closed.has(r.versionId) && !deleted.has(r.versionId))
+    .map(r => (fed.has(r.versionId) && !r.myFeedback ? { ...r, myFeedback: true } : r));
+};
+
+/** 배지 수: 내가 아직 피드백을 남기지 않은 열린 시식 요청 */
+export const countPendingTastings = (requests = []) => requests.filter(r => !r.myFeedback).length;
+
+/**
+ * 서버 피드백 목록 위에 저장 대기 중인 내 피드백을 덮는다 (같은 버전·작성자는 바꾼다).
+ * 버전 삭제·프로젝트 삭제로 사라진 버전의 피드백은 화면에서 버전과 함께 사라지므로 여기서 따로 거르지 않는다.
+ */
+export const applyPendingFeedback = (feedback = [], queue = []) => {
+  const map = new Map(feedback.map(f => [`${f.versionId}:${f.authorId}`, f]));
+  const pending = new Set();
+  queue.forEach(e => {
+    if (e.kind !== 'rndFeedback' || e.op !== 'upsert' || !e.payload) return;
+    const k = `${e.payload.versionId}:${e.payload.authorId}`;
+    const prev = map.get(k);
+    map.set(k, { ...(prev || { createdAt: null }), ...e.payload, pending: true });
+    pending.add(e.payload.versionId);
+  });
+  return { feedback: [...map.values()], pendingVersionIds: pending };
+};
+
 // --- 저장 대기 중인 변경 덮어 보이기 -----------------------------------------------
 
 /**
@@ -361,6 +475,23 @@ export const applyPendingRnd = ({ projects = [], versions = [] }, queue = []) =>
           pending: true
         });
         pendingIds.add(e.key);
+        // 새 버전: 같은 프로젝트의 열린 시식 요청은 DB 트리거가 닫는다. 화면도 미리 닫아 보인다
+        if (!prev) {
+          versionMap.forEach((v, id) => {
+            if (id !== e.key && v.projectId === e.payload.projectId && v.tastingStatus === 'open') {
+              versionMap.set(id, { ...v, tastingStatus: 'closed' });
+            }
+          });
+        }
+      }
+    } else if (e.kind === 'rndTasting' && e.payload) {
+      const v = versionMap.get(e.payload.versionId);
+      // 요청 전 → 시식 중 → 마감 순서만 (DB 트리거와 같은 규칙)
+      const from = v?.tastingStatus || 'none';
+      const ok = (from === 'none' && e.payload.status === 'open') || (from === 'open' && e.payload.status === 'closed');
+      if (v && ok) {
+        versionMap.set(v.id, { ...v, tastingStatus: e.payload.status });
+        pendingIds.add(v.id);
       }
     }
   });

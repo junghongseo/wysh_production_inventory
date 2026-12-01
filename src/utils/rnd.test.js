@@ -7,7 +7,9 @@ import {
   isVersionLocked, canDeleteVersion, canDeleteProject, countFeedbackByVersion,
   estimateVersionCost, defaultUnitWeight,
   validateProject, filterProjects, countProjectsByStatus,
-  rowToProject, projectToRow, rowToVersion, versionToRow, applyPendingRnd
+  rowToProject, projectToRow, rowToVersion, versionToRow, applyPendingRnd,
+  canOpenTasting, canCloseTasting, validateFeedback, rowToFeedback, feedbackToRow, summarizeFeedback,
+  groupFeedbackByVersion, rowToTastingRequest, applyPendingTastings, countPendingTastings, applyPendingFeedback
 } from './rnd.js';
 
 const plain = { id: 'p-plain', name: '위시그릭 019', isFlavor: false, weight: 450, yield: 28, ingredients: [{ name: '원유', ratio: 100, materialId: 'm-milk' }] };
@@ -206,7 +208,117 @@ test('저장 대기 덮어 보이기', () => {
   assert.deepEqual(r.versions.map(v => v.id).sort(), ['v1', 'v3']);
   const v1 = r.versions.find(v => v.id === 'v1');
   assert.equal(v1.memo, '메모');
-  assert.equal(v1.tastingStatus, 'open', '시식 상태는 서버 값');
+  assert.equal(v1.tastingStatus, 'closed', '같은 프로젝트에 새 버전(v3)이 생기면 열린 시식은 마감으로 보인다 (R3)');
   assert.equal(r.versions.find(v => v.id === 'v3').tastingStatus, 'none');
   assert.ok(r.pendingIds.has('v3'));
+});
+
+// --- R3: 시식 요청·피드백 ---
+
+test('시식 요청: 요청 전이고 레시피가 있을 때만 열고, 시식 중일 때만 마감', () => {
+  assert.equal(canOpenTasting({ tastingStatus: 'none', ingredients: [{ materialId: 'm', ratio: 1 }] }), true);
+  assert.equal(canOpenTasting({ tastingStatus: 'none', ingredients: [] }), false);
+  assert.equal(canOpenTasting({ tastingStatus: 'open', ingredients: [{ materialId: 'm', ratio: 1 }] }), false);
+  assert.equal(canCloseTasting({ tastingStatus: 'open' }), true);
+  assert.equal(canCloseTasting({ tastingStatus: 'closed' }), false);
+});
+
+test('피드백 검사: 다섯 항목 모두 1~5 정수', () => {
+  const ok = { sweetness: 3, acidity: 2, texture: 5, aroma: 1, overall: 4 };
+  assert.equal(validateFeedback(ok), null);
+  assert.match(validateFeedback({ ...ok, acidity: 0, overall: null }), /산미, 전체 만족도/);
+  assert.match(validateFeedback({ ...ok, aroma: 2.5 }), /향/);
+});
+
+test('피드백 행 변환: 코멘트 공백 정리, 점수 숫자, id·시각은 보내지 않음', () => {
+  const row = feedbackToRow({ id: 'x', versionId: 'v1', authorId: 'u1', sweetness: '3', acidity: 2, texture: 5, aroma: 1, overall: 4, comment: '  좋아요 ', createdAt: 't' });
+  assert.deepEqual(row, { version_id: 'v1', author_id: 'u1', comment: '좋아요', sweetness: 3, acidity: 2, texture: 5, aroma: 1, overall: 4 });
+  const back = rowToFeedback({ ...row, id: 'f1', created_at: 'c', updated_at: 'u' });
+  assert.equal(back.versionId, 'v1');
+  assert.equal(back.overall, 4);
+  assert.equal(back.comment, '좋아요');
+});
+
+test('피드백 요약: 항목별 평균, 없으면 null', () => {
+  const s = summarizeFeedback([
+    { sweetness: 3, acidity: 2, texture: 5, aroma: 1, overall: 4 },
+    { sweetness: 4, acidity: 2, texture: 4, aroma: 2, overall: 5 }
+  ]);
+  assert.equal(s.count, 2);
+  assert.equal(s.averages.sweetness, 3.5);
+  assert.equal(s.averages.overall, 4.5);
+  assert.equal(summarizeFeedback([]).averages.overall, null);
+});
+
+test('피드백 버전별 묶기: 남긴 순서', () => {
+  const g = groupFeedbackByVersion([
+    { versionId: 'v1', authorId: 'b', createdAt: '2026-12-02' },
+    { versionId: 'v1', authorId: 'a', createdAt: '2026-12-01' },
+    { versionId: 'v2', authorId: 'a', createdAt: '2026-12-01' }
+  ]);
+  assert.deepEqual(g.v1.map(f => f.authorId), ['a', 'b']);
+  assert.equal(g.v2.length, 1);
+});
+
+test('시식 요청 배지: 남긴 요청은 빼고, 보내는 중인 피드백도 남긴 것으로 본다', () => {
+  const reqs = [
+    { version_id: 'v1', project_id: 'p1', project_name: '딸기', concept: '상큼', version_no: 2, tasting_opened_at: 't', my_feedback: false },
+    { version_id: 'v2', project_id: 'p2', project_name: '망고', concept: '', version_no: 1, tasting_opened_at: 't', my_feedback: true },
+    { version_id: 'v3', project_id: 'p3', project_name: '바닐라', concept: '', version_no: 1, tasting_opened_at: 't', my_feedback: false }
+  ].map(rowToTastingRequest);
+  assert.equal(reqs[0].projectName, '딸기');
+  assert.equal(countPendingTastings(reqs), 2);
+  const merged = applyPendingTastings(reqs, [
+    { kind: 'rndFeedback', op: 'upsert', key: 'v1', payload: { versionId: 'v1' } },
+    { kind: 'rndTasting', op: 'upsert', key: 'v3:closed', payload: { versionId: 'v3', status: 'closed' } }
+  ]);
+  assert.deepEqual(merged.map(r => r.versionId), ['v1', 'v2']);
+  assert.equal(countPendingTastings(merged), 0);
+});
+
+test('보내는 중인 내 피드백을 서버 목록 위에 덮는다', () => {
+  const server = [{ versionId: 'v1', authorId: 'u1', overall: 2, createdAt: 'c' }, { versionId: 'v1', authorId: 'u2', overall: 5 }];
+  const { feedback, pendingVersionIds } = applyPendingFeedback(server, [
+    { kind: 'rndFeedback', op: 'upsert', key: 'v1', payload: { versionId: 'v1', authorId: 'u1', overall: 4 } },
+    { kind: 'rndFeedback', op: 'upsert', key: 'v2', payload: { versionId: 'v2', authorId: 'u1', overall: 3 } }
+  ]);
+  assert.equal(feedback.length, 3);
+  const mine = feedback.find(f => f.versionId === 'v1' && f.authorId === 'u1');
+  assert.equal(mine.overall, 4);
+  assert.equal(mine.createdAt, 'c');
+  assert.ok(pendingVersionIds.has('v2'));
+});
+
+test('대기 중인 시식 요청·마감과 새 버전의 자동 마감을 화면에 덮는다', () => {
+  const versions = [
+    { id: 'v1', projectId: 'p1', versionNo: 1, tastingStatus: 'none' },
+    { id: 'v2', projectId: 'p2', versionNo: 1, tastingStatus: 'open' }
+  ];
+  const projects = [{ id: 'p1' }, { id: 'p2' }];
+  let r = applyPendingRnd({ projects, versions }, [
+    { kind: 'rndTasting', op: 'upsert', key: 'v1:open', payload: { versionId: 'v1', projectId: 'p1', status: 'open' } }
+  ]);
+  assert.equal(r.versions.find(v => v.id === 'v1').tastingStatus, 'open');
+  // 순서를 건너뛰는 변경(요청 전 → 마감)은 덮지 않는다
+  r = applyPendingRnd({ projects, versions }, [
+    { kind: 'rndTasting', op: 'upsert', key: 'v1:closed', payload: { versionId: 'v1', projectId: 'p1', status: 'closed' } }
+  ]);
+  assert.equal(r.versions.find(v => v.id === 'v1').tastingStatus, 'none');
+  // 열고 바로 마감
+  r = applyPendingRnd({ projects, versions }, [
+    { kind: 'rndTasting', op: 'upsert', key: 'v1:open', payload: { versionId: 'v1', projectId: 'p1', status: 'open' } },
+    { kind: 'rndTasting', op: 'upsert', key: 'v1:closed', payload: { versionId: 'v1', projectId: 'p1', status: 'closed' } }
+  ]);
+  assert.equal(r.versions.find(v => v.id === 'v1').tastingStatus, 'closed');
+  // 기존 버전 저장(메모)은 열린 시식을 닫지 않는다
+  r = applyPendingRnd({ projects, versions }, [
+    { kind: 'rndVersion', op: 'upsert', key: 'v2', payload: { id: 'v2', projectId: 'p2', versionNo: 1, memo: 'x' } }
+  ]);
+  assert.equal(r.versions.find(v => v.id === 'v2').tastingStatus, 'open');
+  // 새 버전 → 같은 프로젝트의 열린 v2 는 마감으로 보인다
+  r = applyPendingRnd({ projects, versions }, [
+    { kind: 'rndVersion', op: 'upsert', key: 'v3', payload: { id: 'v3', projectId: 'p2', versionNo: 2 } }
+  ]);
+  assert.equal(r.versions.find(v => v.id === 'v2').tastingStatus, 'closed');
+  assert.equal(r.versions.find(v => v.id === 'v3').tastingStatus, 'none');
 });

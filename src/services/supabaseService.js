@@ -788,14 +788,14 @@ const rndWrite = async (label, run) => {
   }
 };
 
-/** 개발 프로젝트·버전·피드백 수(버전별). 표가 아직 없으면 missing: true */
+/** 개발 프로젝트·버전·피드백(개발 권한자는 전체). 표가 아직 없으면 missing: true */
 export const fetchRndData = async () => {
   if (!supabase) throw new Error('Supabase client not initialized');
   try {
     const [projects, versions, feedback] = await Promise.all([
       fetchAllPages(() => supabase.from('rnd_projects').select('*').order('start_date', { ascending: false }).order('id')),
       fetchAllPages(() => supabase.from('rnd_versions').select('*').order('project_id').order('version_no')),
-      fetchAllPages(() => supabase.from('rnd_feedback').select('version_id').order('id'))
+      fetchAllPages(() => supabase.from('rnd_feedback').select('*').order('id'))
     ]);
     return { projects, versions, feedback, missing: false };
   } catch (e) {
@@ -819,3 +819,32 @@ export const pushRndVersion = (row) =>
 /** 버전 영구 삭제. 피드백이 있으면 DB 가 막는다 */
 export const deleteRndVersion = (id) =>
   rndWrite('Supabase Delete Error (rnd_versions):', () => supabase.from('rnd_versions').delete().eq('id', id));
+
+// --- 제품 개발(R&D) R3: 시식 요청·피드백 ---
+
+/** 시식 요청 열기('open')·마감('closed'). 순서(요청 전 → 시식 중 → 마감)는 DB 트리거가 지킨다 */
+export const setRndTastingStatus = ({ versionId, status }) =>
+  rndWrite('Supabase Push Error (rnd_versions tasting):', () =>
+    supabase.from('rnd_versions').update({ tasting_status: status }).eq('id', versionId));
+
+/** 내 피드백 저장 (버전·작성자당 하나, 있으면 고친다). 시식 요청이 열린 버전만 DB 가 받는다. row: utils/rnd.js feedbackToRow */
+export const pushRndFeedback = (row) =>
+  rndWrite('Supabase Push Error (rnd_feedback):', () =>
+    supabase.from('rnd_feedback').upsert(row, { onConflict: 'version_id,author_id' }));
+
+/** 열린 시식 요청 (모든 팀원). 레시피·메모 없이 프로젝트 이름·버전·목표 맛과 "내가 남겼는지"만 */
+export const fetchRndTastingRequests = async () => {
+  if (!supabase) throw new Error('Supabase client not initialized');
+  const { data, error } = await supabase.rpc('rnd_tasting_requests');
+  if (error) throw error;
+  return data || [];
+};
+
+/** 버전들의 피드백. 개발 권한이 없으면 DB 가 내 것과 내가 남긴 버전의 것만 돌려준다(먼저 보지 않기) */
+export const fetchRndFeedback = async (versionIds = []) => {
+  if (!supabase) throw new Error('Supabase client not initialized');
+  if (versionIds.length === 0) return [];
+  const { data, error } = await supabase.from('rnd_feedback').select('*').in('version_id', versionIds).order('created_at');
+  if (error) throw error;
+  return data || [];
+};

@@ -4,9 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchRndData, fetchMaterialCatalog } from '../../services/supabaseService';
 import { enqueueSave, getOutbox, subscribeOutbox } from '../../services/outbox';
 import { mapCatalogRow } from '../../utils/materialLedger';
-import { rowToProject, rowToVersion, countFeedbackByVersion, applyPendingRnd, RND_OUTBOX_KINDS } from '../../utils/rnd';
+import {
+  rowToProject, rowToVersion, rowToFeedback, countFeedbackByVersion, groupFeedbackByVersion,
+  applyPendingRnd, applyPendingFeedback, RND_OUTBOX_KINDS
+} from '../../utils/rnd';
+import { refreshTastingRequests } from './tastingStore';
 
-const EMPTY = { projects: [], versions: [], feedbackCounts: {}, missing: false };
+const EMPTY = { projects: [], versions: [], feedback: [], missing: false };
 
 export const newRndId = () => (typeof crypto !== 'undefined' && crypto.randomUUID
   ? crypto.randomUUID()
@@ -43,13 +47,15 @@ export default function useRndData({ useCatalog }) {
       setServer({
         projects: data.projects.map(rowToProject),
         versions: data.versions.map(rowToVersion),
-        feedbackCounts: countFeedbackByVersion(data.feedback),
+        feedback: data.feedback.map(rowToFeedback),
         missing: data.missing
       });
       setCatalog(catalogRows.map(mapCatalogRow));
       const pendingKeys = new Set(rndQueue().map(e => `${e.kind}:${e.key}`));
       setLocal(prev => prev.filter(x => pendingKeys.has(`${x.kind}:${x.key}`)));
       setError(null);
+      // 개발 탭을 열 때 상단 시식 요청 배지도 다시 센다
+      refreshTastingRequests();
     } catch (e) {
       if (seq !== loadSeq.current) return;
       console.error('R&D fetch failed:', e);
@@ -81,7 +87,10 @@ export default function useRndData({ useCatalog }) {
     // local 은 이미 보낸 항목. 대기열 항목이 더 최신이므로 뒤에 둔다
     const queuedKeys = new Set(queue.map(e => `${e.kind}:${e.key}`));
     const sent = local.filter(x => !queuedKeys.has(`${x.kind}:${x.key}`));
-    return applyPendingRnd(server, [...sent, ...queue]);
+    const all = [...sent, ...queue];
+    const merged = applyPendingRnd(server, all);
+    const { feedback } = applyPendingFeedback(server.feedback, all);
+    return { ...merged, feedbackByVersion: groupFeedbackByVersion(feedback), feedbackCounts: countFeedbackByVersion(feedback) };
   }, [server, queue, local]);
 
   const push = useCallback((kind, op, key, payload = null) => {
@@ -94,12 +103,17 @@ export default function useRndData({ useCatalog }) {
   const deleteProject = useCallback((id) => push('rndProject', 'delete', id), [push]);
   const saveVersion = useCallback((version) => push('rndVersion', 'upsert', version.id, version), [push]);
   const deleteVersion = useCallback((id) => push('rndVersion', 'delete', id), [push]);
+  // R3: 시식 요청 열기·마감. 열기·마감이 한 항목으로 합쳐지지 않게 상태를 키에 넣는다
+  const setTasting = useCallback((version, status) => push('rndTasting', 'upsert', `${version.id}:${status}`, {
+    versionId: version.id, projectId: version.projectId, status
+  }), [push]);
 
   return {
     projects: data.projects,
     versions: data.versions,
     pendingIds: data.pendingIds,
-    feedbackCounts: server.feedbackCounts,
+    feedbackCounts: data.feedbackCounts,
+    feedbackByVersion: data.feedbackByVersion,
     missing: server.missing,
     catalog,
     loading,
@@ -109,6 +123,7 @@ export default function useRndData({ useCatalog }) {
     deleteProject,
     saveVersion,
     deleteVersion,
+    setTasting,
     pendingCount: queue.length
   };
 }
