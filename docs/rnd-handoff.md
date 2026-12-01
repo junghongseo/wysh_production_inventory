@@ -1,4 +1,4 @@
-# 제품 개발(R&D) 인계 (2026-11-30 기준)
+# 제품 개발(R&D) 인계 (2026-12-01 기준)
 
 다른 계정·다른 컴퓨터의 Claude 세션에서 제품 개발 기능을 이어서 만들기 위한 메모입니다.
 이전 세션의 로컬 메모리에만 있던 작업 규칙도 여기로 옮겼습니다. 설계 자체는 [rnd-design.md](rnd-design.md)가 기준입니다.
@@ -13,7 +13,7 @@
   - R2에서 정한 것: 버전 레시피 줄 형식은 베이스 줄 `{productId, name, ratio}`(맨 앞 한 줄) · 원재료 줄 `{materialId, name, ratio}` · 이름만 있는 새 원재료 `{name, ratio}`(2단계용).
     버전 복사 때 메모도 복사. 1개 원가 중량은 같은 베이스의 플레이버 제품에서 가장 흔한 중량(화면에서 바꿀 수 있음).
     버전 저장 때 시식 상태는 보내지 않는다(R3에서 바뀐 값을 덮어쓰지 않게). 코드: `src/utils/rnd.js`, `src/components/RndView.jsx`, `src/components/rnd/`.
-- **R3 (시식 요청·피드백)**: 브랜치 `feat/rnd-r3-tasting`. DB 스키마 변경 없음(R1 규칙 그대로 사용).
+- **R3 (시식 요청·피드백)**: PR #49 머지 완료(브랜치 `feat/rnd-r3-tasting`). DB 스키마 변경 없음(R1 규칙 그대로 사용).
   - `npm test`·`npm run build` 통과, 2026-12-01 3002번에서 `test.worker`로 화면 확인 완료(모바일 폭).
     시식 요청 → 상단 배지 → 피드백 남기기·고치기 → 권한 없는 시식자 화면(`menu.rnd`를 잠시 뺐다가 다시 넣음) → 시식 마감.
     확인용 프로젝트·피드백은 SQL로 지웠다(피드백이 있으면 앱에서 못 지움).
@@ -21,7 +21,7 @@
     모두 남겨도 열린 요청이 있으면 흐린 "시식 N건 남김" 배지를 남겨 본인 피드백을 고칠 수 있게 했다.
     배지 수는 `src/components/rnd/tastingStore.js`(RPC). 주기 동기화 끝에 `WyshContext`가 다시 세게 한다.
   - "먼저 보지 않기"는 계정이 하나라 화면에서는 못 보고, SQL 점검(되돌리기)으로만 확인했다.
-- **다음 단계**: R3 머지 뒤 새 세션에서 R4(배합표 등록).
+- **다음 단계**: 새 세션에서 R4(배합표 등록). 설계 5장, 8장 "PR R4".
 - 2단계(AI 추천)는 1단계가 끝난 뒤. Sonnet 5.5 기본, 실제 프로젝트 2~3개로 Opus 5.5와 비교해 사용자가 모델을 고른다.
 
 ## 새 계정에서 준비할 것
@@ -31,7 +31,10 @@
 3. `npm install` 후 `npm test`, `npm run build`가 통과하는지 확인한다.
 4. Supabase MCP(DB 확인·마이그레이션·Edge Function 배포용)가 같은 Supabase 프로젝트에 연결돼 있는지 확인한다.
    Edge Function의 Claude API 키는 Supabase 쪽 비밀값으로 이미 설정돼 있다(AI 매니저가 사용 중). 새 계정에서 따로 넣을 필요는 없다.
-5. 화면 확인용 개발 서버 설정은 `.claude/launch.json`에 있다(`wyshboard-dev`, 3000번).
+5. 화면 확인용 개발 서버 설정은 `.claude/launch.json`에 있다(`wyshboard-dev` 3000번, `wyshboard-dev-3002` 3002번).
+6. PR 상태를 앱에서 보려면 GitHub CLI(`gh`)를 설치하고 `gh auth login`으로 로그인한다.
+   `winget`이 없는 컴퓨터는 https://github.com/cli/cli/releases 의 `gh_<버전>_windows_amd64.msi`로 설치한다.
+   설치 전에 열어 둔 터미널은 `gh`를 못 찾으므로 새로 열거나 `& "C:\Program Files\GitHub CLI\gh.exe"`로 실행한다.
 
 ## 작업 규칙 (사용자와 정한 것)
 
@@ -63,5 +66,4 @@
 
 ## 새 세션 시작 문장 (예시)
 
-> `docs/rnd-handoff.md`와 `docs/rnd-design.md`를 읽고 제품 개발 1단계를 시작하자.
-> 먼저 1단계 PR 나누기를 설계 문서 8장에 적어서 승인받아 줘.
+> `docs/rnd-handoff.md`와 `docs/rnd-design.md`(5장, 8장 "PR R4")를 읽고 제품 개발 PR R4(배합표 등록)를 시작하자.
