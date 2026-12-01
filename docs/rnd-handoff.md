@@ -33,7 +33,8 @@
     서버에서 `registered_product_id`가 비어 있을 때만 바꾼다(다른 기기의 먼저 한 등록을 덮어쓰지 않음. 이 경우 이쪽 제품은 배합표에 남아 직접 지워야 함).
     코드: `src/utils/rnd.js`(registrationBlockers·buildRegisteredProduct·validateRegistration), `src/components/rnd/RegisterPanel.jsx`.
 - **1단계 완료** (2026-12-01, R1~R4 모두 머지). **다음 단계**: 2단계(AI 추천)는 새 세션에서 PR 나누기를 설계 문서 8장에 적어 승인받고 시작한다.
-- **2단계 PR 나누기(R5~R8)**: 2026-12-01 설계 문서 8장에 초안을 적고 승인 대기. Supabase 무료 플랜이라 Edge Function은 150초가 상한이다(R6 시간 제한 대응 참고).
+- **2단계 PR 나누기(R5~R8)**: 2026-12-01 승인(설계 문서 8장, PR #53). 다음은 새 세션에서 PR R5(초안 기록 DB).
+  R8 전에 사용자가 비교용 실제 프로젝트 2~3개를 만든다. Supabase 무료 플랜이라 Edge Function은 150초가 상한이다(R6 시간 제한 대응 참고).
 - 2단계(AI 추천)는 1단계가 끝난 뒤. Sonnet 5.5 기본, 실제 프로젝트 2~3개로 Opus 5.5와 비교해 사용자가 모델을 고른다.
 
 ## 새 계정에서 준비할 것
