@@ -820,6 +820,17 @@ export const pushRndVersion = (row) =>
 export const deleteRndVersion = (id) =>
   rndWrite('Supabase Delete Error (rnd_versions):', () => supabase.from('rnd_versions').delete().eq('id', id));
 
+// --- 제품 개발(R&D) R4: 배합표 등록 ---
+
+/**
+ * 배합표에 등록한 제품을 프로젝트에 연결하고 완료로 바꾼다. 제품 추가(product)가 대기열에서 먼저 나간다(외래 키).
+ * 아직 연결이 없는 프로젝트만 바꾼다(다른 기기에서 먼저 등록했으면 그 연결을 덮어쓰지 않음).
+ */
+export const registerRndProduct = ({ projectId, productId }) =>
+  rndWrite('Supabase Push Error (rnd_projects register):', () =>
+    supabase.from('rnd_projects').update({ registered_product_id: productId, status: 'done' })
+      .eq('id', projectId).is('registered_product_id', null));
+
 // --- 제품 개발(R&D) R3: 시식 요청·피드백 ---
 
 /** 시식 요청 열기('open')·마감('closed'). 순서(요청 전 → 시식 중 → 마감)는 DB 트리거가 지킨다 */
