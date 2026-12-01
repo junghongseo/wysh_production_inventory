@@ -1301,6 +1301,172 @@ button svg * {
     animation: fadeIn 0.25s ease;
 }
 
+/* 근무 기록 칩 (docs/work-records-design.md Q7): 배경 없는 테두리형 알약 모양.
+   채운 생산 일정 막대, 📌 메모 배지와 모양으로 구분한다. 색은 종류별 --work-kind-color */
+.work-record-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin-top: 2px;
+}
+
+.work-record-chip {
+    display: inline-block;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 1px 7px;
+    border: 1px solid var(--work-kind-color, var(--text-muted));
+    border-radius: 999px;
+    background: transparent;
+    color: var(--work-kind-color, var(--text-secondary));
+    font-family: inherit;
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1.45;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+button.work-record-chip {
+    cursor: pointer;
+}
+
+.work-record-chip.is-pending {
+    border-style: dashed;
+    opacity: 0.75;
+}
+
+.work-record-chip-more {
+    border-color: var(--border-highlight);
+    color: var(--text-secondary);
+}
+
+/* 날짜 상세 영역의 근무 기록 구역 */
+.work-records-day {
+    margin-top: 20px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--border-color);
+}
+
+.work-records-day-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 0.88rem;
+    color: var(--text-primary);
+}
+
+.work-records-add {
+    padding: 4px 10px !important;
+    font-size: 0.78rem !important;
+}
+
+.work-records-day-empty {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+}
+
+.work-records-day-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.work-records-day-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-secondary);
+}
+
+.work-records-day-item > .work-record-chip {
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.work-records-day-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.work-records-day-text strong {
+    font-size: 0.86rem;
+    color: var(--text-primary);
+}
+
+.work-records-day-note {
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-muted);
+}
+
+.work-records-day-actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.work-records-day-actions button {
+    padding: 3px 8px !important;
+    font-size: 0.75rem !important;
+}
+
+.work-records-day-actions .work-records-delete {
+    color: var(--color-danger);
+}
+
+/* 근무 기록 모달 */
+.work-record-kind-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.work-record-kind-option {
+    padding: 6px 12px;
+    border: 1px solid var(--work-kind-color);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--work-kind-color);
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.work-record-kind-option.active {
+    background: var(--work-kind-color);
+    color: #ffffff;
+}
+
+.work-record-kind-option:disabled {
+    cursor: default;
+}
+
+.work-record-member-fixed {
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-tertiary);
+    font-size: 0.9rem;
+    color: var(--text-primary);
+}
+
 /* Slim info guide banner style */
 .calendar-info-banner {
     display: flex;

@@ -9,7 +9,17 @@ import CalendarMobileAgenda from './calendar/CalendarMobileAgenda';
 import UsageConfirmLauncher from './ledger/UsageConfirmLauncher';
 import { usePendingUsages } from './ledger/ledgerStatusStore';
 import { usageStatus } from '../utils/materialLedger';
-import { usageSuggestSource } from '../utils/permissions';
+import { usageSuggestSource, resolveWorkerName } from '../utils/permissions';
+import useWorkRecords from './workRecords/useWorkRecords';
+import WorkRecordModal from './workRecords/WorkRecordModal';
+import WorkRecordChip, { WorkRecordMoreChip } from './workRecords/WorkRecordChip';
+import WorkRecordsDaySection from './workRecords/WorkRecordsDaySection';
+import { loadShowWorkRecords, saveShowWorkRecords } from './workRecords/workRecordsPrefs';
+import ConfirmModal from './modals/ConfirmModal';
+import { recordsOnDate, sortWorkRecords, workRecordLabel, canEditWorkRecord } from '../utils/workRecords';
+
+// 달력 한 칸에 보여 줄 근무 기록 칩 수 (나머지는 +N, 설계 Q7)
+const WORK_CHIPS_PER_CELL = 2;
 
 const EVENT_COLORS = ['blue', 'black', 'purple', 'brown', 'indigo', 'orange', 'red', 'pink', 'teal', 'green', 'gray', 'yellow'];
 
@@ -30,7 +40,7 @@ const CalendarView = ({
   onDeletePlan,
   onOpenNoteModal
 }) => {
-  const { can, profile } = useAuth();
+  const { can, profile, profiles, profilesById } = useAuth();
   // 원료 수불부: 반제품 계획의 원료 사용 확정 (반제품 계획에는 리포트가 없어 계획 상세의 버튼으로 연다).
   // 제안값은 배합 데이터가 있으면 앱에서, 없으면 서버가 원료별 합계만 계산한다 (설계 문서 7장).
   const usageSource = usageSuggestSource(profile);
@@ -48,6 +58,29 @@ const CalendarView = ({
   const [selectedDate, setSelectedDate] = useState(null);
   const [selectedSubProductId, setSelectedSubProductId] = useState('ALL');
   const [scheduleTypeFilter, setScheduleTypeFilter] = useState('ALL'); // 'ALL' | 'yogurt' | 'sub'
+
+  // 근무 기록 (docs/work-records-design.md): 모든 활성 팀원이 읽고 쓴다. 수정·삭제는 본인과 관리자만.
+  const workRecords = useWorkRecords({ enabled: !!profile?.is_active });
+  const [showWorkRecords, setShowWorkRecords] = useState(loadShowWorkRecords);
+  const [workModal, setWorkModal] = useState(null); // { dateStr, record } | null
+  const [workDeleteTarget, setWorkDeleteTarget] = useState(null);
+  const toggleShowWorkRecords = useCallback(() => {
+    setShowWorkRecords(prev => {
+      saveShowWorkRecords(!prev);
+      return !prev;
+    });
+  }, []);
+  const workerName = useCallback((id) => resolveWorkerName(id, '', profilesById), [profilesById]);
+  // 그날의 근무 기록 (표시 순서대로, 칩 문구·수정 가능 여부 포함)
+  const workItemsOn = useCallback((dateStr) => sortWorkRecords(recordsOnDate(workRecords.records, dateStr), workerName)
+    .map(record => ({
+      record,
+      name: workerName(record.memberId),
+      label: workRecordLabel(record, workerName(record.memberId)),
+      canEdit: canEditWorkRecord(profile, record),
+      pending: workRecords.pendingIds.has(record.id)
+    })), [workRecords.records, workRecords.pendingIds, workerName, profile]);
+  const openWorkRecord = useCallback((dateStr, record = null) => setWorkModal({ dateStr, record }), []);
 
   // Find inventory record for the selected plan
   const selectedInvRecord = useMemo(() => {
@@ -266,9 +299,18 @@ const CalendarView = ({
         .filter(Boolean)
         .map(evt => ({ ...evt, color: getEventColor(evt.prod, evt.prodName, evt.planIdx) }));
       const note = calendarNotes.find(n => n.dateStr === dateStr) || null;
-      return { dateStr, events, note };
+      const works = showWorkRecords ? workItemsOn(dateStr) : [];
+      return { dateStr, events, note, works };
     });
-  }, [isMobile, selectedDate, todayStr, filteredPlans, buildDayEvent, calendarNotes]);
+  }, [isMobile, selectedDate, todayStr, filteredPlans, buildDayEvent, calendarNotes, showWorkRecords, workItemsOn]);
+
+  // 달력 칸별 근무 기록 (켜져 있을 때만)
+  const cellWorkMap = useMemo(() => {
+    const map = {};
+    if (!showWorkRecords) return map;
+    calendarCells.forEach(cell => { map[cell.dateStr] = workItemsOn(cell.dateStr); });
+    return map;
+  }, [showWorkRecords, calendarCells, workItemsOn]);
 
   // Right sidebar details calculations for all items
   const selectedPlanDetails = useMemo(() => {
@@ -509,6 +551,16 @@ const CalendarView = ({
                 return n > 0 ? <span title="원료 사용량을 확정하지 않은 반제품 계획" style={{ marginLeft: '4px', background: '#ef4444', color: '#fff', borderRadius: '10px', padding: '1px 6px', fontSize: '0.68rem', fontWeight: 700, whiteSpace: 'nowrap' }}>미확정 {n}</span> : null;
               })()}
             </button>
+            <button
+              type="button"
+              className={`chip-button work-records-toggle ${showWorkRecords ? 'active' : ''}`}
+              onClick={toggleShowWorkRecords}
+              aria-pressed={showWorkRecords}
+              title="달력에 근무 기록(연차·반차 등)을 보여 줄지 정합니다. 이 기기에만 기억됩니다."
+              style={{ padding: '4px 10px', fontSize: '0.78rem', borderRadius: '12px', marginLeft: 'auto' }}
+            >
+              <span className="chip-emoji">🗓️ </span>근무 기록 보기 {showWorkRecords ? '켜짐' : '꺼짐'}
+            </button>
           </div>
         </div>
 
@@ -627,6 +679,22 @@ const CalendarView = ({
                     );
                   })}
 
+                  {/* 근무 기록 칩: 생산 일정 아래, 최대 2개 + 나머지 +N */}
+                  {(() => {
+                    const works = cellWorkMap[cell.dateStr] || [];
+                    if (works.length === 0) return null;
+                    const shown = works.slice(0, WORK_CHIPS_PER_CELL);
+                    const rest = works.length - shown.length;
+                    return (
+                      <div className="work-record-chip-row" aria-label={`근무 기록 ${works.length}건`}>
+                        {shown.map(w => (
+                          <WorkRecordChip key={w.record.id} record={w.record} label={w.label} pending={w.pending} />
+                        ))}
+                        {rest > 0 && <WorkRecordMoreChip count={rest} />}
+                      </div>
+                    );
+                  })()}
+
                   {/* Selected Plan Highlights per item */}
                   {dayShippingList.map((h, i) => (
                     <div key={`ship-${i}`} className="day-highlight-tag shipping" title={`${h.prodName} 남은 출고 가능 수량: ${h.currentStock}개`}>
@@ -671,6 +739,9 @@ const CalendarView = ({
           onOpenNote={onOpenNoteModal}
           onRegister={() => onOpenRegisterModal(selectedDate)}
           usageStateOf={(plan) => (plan.planType === 'sub_ingredient' ? semiUsageState(plan.id) : null)}
+          canAddWorkRecord={!!profile?.is_active && !workRecords.missing}
+          onAddWorkRecord={(dateStr) => openWorkRecord(dateStr)}
+          onOpenWorkRecord={(dateStr, record) => openWorkRecord(dateStr, record)}
         />
       )}
 
@@ -1015,6 +1086,15 @@ const CalendarView = ({
                     )
                   )}
                 </div>
+
+                <WorkRecordsDaySection
+                  items={workItemsOn(selectedDate)}
+                  missing={workRecords.missing}
+                  loadError={workRecords.error}
+                  onAdd={() => openWorkRecord(selectedDate)}
+                  onEdit={(record) => openWorkRecord(selectedDate, record)}
+                  onDelete={(record) => setWorkDeleteTarget(record)}
+                />
               </>
             )}
           </div>
@@ -1034,6 +1114,25 @@ const CalendarView = ({
       </div>
       </>
       )}
+
+      <WorkRecordModal
+        isOpen={!!workModal}
+        onClose={() => setWorkModal(null)}
+        dateStr={workModal?.dateStr}
+        record={workModal?.record || null}
+        profile={profile}
+        profiles={profiles}
+        onSave={workRecords.saveRecord}
+        onDelete={workRecords.deleteRecord}
+      />
+
+      <ConfirmModal
+        isOpen={!!workDeleteTarget}
+        title="근무 기록을 삭제할까요?"
+        message={workDeleteTarget ? `${workRecordLabel(workDeleteTarget, workerName(workDeleteTarget.memberId))} (${workDeleteTarget.startDate}${workDeleteTarget.endDate !== workDeleteTarget.startDate ? ` ~ ${workDeleteTarget.endDate}` : ''}) 기록을 지웁니다. 되돌릴 수 없습니다.` : ''}
+        onConfirm={() => workRecords.deleteRecord(workDeleteTarget.id)}
+        onClose={() => setWorkDeleteTarget(null)}
+      />
 
       <UsageConfirmLauncher
         target={usagePlanId ? { planId: usagePlanId, source: 'semi' } : null}

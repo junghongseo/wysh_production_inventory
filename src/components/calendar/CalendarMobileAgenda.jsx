@@ -1,4 +1,5 @@
 import React from 'react';
+import WorkRecordChip from '../workRecords/WorkRecordChip';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -19,7 +20,11 @@ const CalendarMobileAgenda = ({
   onSelectPlan,
   onOpenNote,
   onRegister,
-  usageStateOf = null // 반제품 계획의 원료 사용량 미확정 상태 ('none' | 'partial' | null)
+  usageStateOf = null, // 반제품 계획의 원료 사용량 미확정 상태 ('none' | 'partial' | null)
+  // 근무 기록: days[].works 를 칩으로 보여 준다. 누르면 기록을 연다(본인·관리자는 수정·삭제)
+  canAddWorkRecord = false,
+  onAddWorkRecord = null,
+  onOpenWorkRecord = null
 }) => {
   const firstDate = days[0]?.dateStr;
 
@@ -34,18 +39,25 @@ const CalendarMobileAgenda = ({
         )}
       </div>
 
-      {days.map(({ dateStr, events, note }) => (
+      {days.map(({ dateStr, events, note, works = [] }) => (
         <div key={dateStr} className={`mobile-agenda-day ${dateStr === todayStr ? 'is-today' : ''}`}>
           <div className="mobile-agenda-date">
             <span>{formatDayHeading(dateStr, todayStr)}</span>
-            {!note && canEditNotes && (
-              <button type="button" className="mobile-agenda-add-note" onClick={() => onOpenNote(dateStr, null)}>
-                + 메모
-              </button>
-            )}
+            <span className="mobile-agenda-date-actions">
+              {canAddWorkRecord && onAddWorkRecord && (
+                <button type="button" className="mobile-agenda-add-note" onClick={() => onAddWorkRecord(dateStr)}>
+                  + 근무
+                </button>
+              )}
+              {!note && canEditNotes && (
+                <button type="button" className="mobile-agenda-add-note" onClick={() => onOpenNote(dateStr, null)}>
+                  + 메모
+                </button>
+              )}
+            </span>
           </div>
 
-          {events.length === 0 && !note && (
+          {events.length === 0 && !note && works.length === 0 && (
             <div className="mobile-agenda-empty">일정 없음</div>
           )}
 
@@ -74,6 +86,20 @@ const CalendarMobileAgenda = ({
             </button>
             );
           })}
+
+          {works.length > 0 && (
+            <div className="mobile-agenda-works" aria-label="근무 기록">
+              {works.map(w => (
+                <WorkRecordChip
+                  key={w.record.id}
+                  record={w.record}
+                  label={w.label}
+                  pending={w.pending}
+                  onClick={onOpenWorkRecord ? () => onOpenWorkRecord(dateStr, w.record) : undefined}
+                />
+              ))}
+            </div>
+          )}
 
           {note && (
             <button type="button" className="mobile-agenda-note" onClick={() => onOpenNote(dateStr, note)}>
