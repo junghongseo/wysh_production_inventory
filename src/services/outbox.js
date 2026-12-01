@@ -3,6 +3,8 @@
 // - 동기화는 대기 중인 항목을 서버 값 위에 덮어 보여 주므로, 보내기 전에 화면에서 사라지지 않는다.
 // - 권한 거부·데이터 오류처럼 다시 보내도 안 되는 실패는 알림 후 버린다 (화면은 서버 상태로 돌아감).
 import * as remote from './supabaseService';
+import { pushWorkRecord, deleteWorkRecord } from './workRecordsService';
+import { workRecordToRow } from '../utils/workRecords';
 import { recordPushFailure } from './pushTracker';
 import { enqueue, removeIfUnchanged, markAttempt } from '../utils/outboxQueue';
 import { lotToRow, entryToRow, lotPriceToRow, confirmationToRow } from '../utils/materialLedger';
@@ -18,6 +20,8 @@ const PUSHERS = {
   plan: { upsert: remote.pushPlanToSupabase, delete: remote.deletePlanFromSupabase },
   inventory: { upsert: remote.pushInventoryToSupabase },
   calendarNote: { upsert: remote.pushCalendarNoteToSupabase, delete: remote.deleteCalendarNoteFromSupabase },
+  // 근무 기록(연차 등): 사람별 기록, 같은 id 는 덮어쓴다. utils/workRecords.js
+  workRecord: { upsert: (r) => pushWorkRecord(workRecordToRow(r)), delete: deleteWorkRecord },
   report: { upsert: remote.pushReportToSupabase, delete: remote.deleteReportFromSupabase },
   shippingChart: { upsert: remote.pushShippingChartToSupabase, delete: remote.deleteShippingChartFromSupabase },
   materialCost: { upsert: remote.pushMaterialCostToSupabase, delete: remote.deleteMaterialCostFromSupabase },
