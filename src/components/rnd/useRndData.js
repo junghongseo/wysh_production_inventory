@@ -107,6 +107,8 @@ export default function useRndData({ useCatalog }) {
   const setTasting = useCallback((version, status) => push('rndTasting', 'upsert', `${version.id}:${status}`, {
     versionId: version.id, projectId: version.projectId, status
   }), [push]);
+  // R4: 배합표 등록. 제품 추가(WyshContext.addProduct → product 대기열) 뒤에 불러야 외래 키가 맞는다
+  const registerProduct = useCallback((projectId, productId) => push('rndRegister', 'upsert', projectId, { projectId, productId }), [push]);
 
   return {
     projects: data.projects,
@@ -124,6 +126,7 @@ export default function useRndData({ useCatalog }) {
     saveVersion,
     deleteVersion,
     setTasting,
+    registerProduct,
     pendingCount: queue.length
   };
 }

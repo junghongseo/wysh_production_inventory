@@ -24,7 +24,8 @@ export const TASTING_STATUS_LABEL = { none: '시식 요청 전', open: '시식 �
 // 저장 대기열 종류 (services/outbox.js PUSHERS 와 같은 키)
 //   rndTasting: 시식 요청·마감. key = `${versionId}:${status}` (열기·마감이 한 항목으로 합쳐지지 않게)
 //   rndFeedback: 내 피드백. key = versionId (버전·작성자당 하나, 로그아웃 때 대기열을 비우므로 작성자는 나뿐)
-export const RND_OUTBOX_KINDS = { rndProject: true, rndVersion: true, rndTasting: true, rndFeedback: true };
+//   rndRegister: 배합표 등록 뒤 프로젝트에 제품 연결 + 완료 (R4). key = projectId. 바로 앞에 product 추가가 들어간다(외래 키)
+export const RND_OUTBOX_KINDS = { rndProject: true, rndVersion: true, rndTasting: true, rndFeedback: true, rndRegister: true };
 
 const num = (v) => {
   const n = parseFloat(v);
@@ -484,6 +485,12 @@ export const applyPendingRnd = ({ projects = [], versions = [] }, queue = []) =>
           });
         }
       }
+    } else if (e.kind === 'rndRegister' && e.payload) {
+      const p = projectMap.get(e.payload.projectId);
+      if (p) {
+        projectMap.set(p.id, { ...p, registeredProductId: e.payload.productId, status: 'done' });
+        pendingIds.add(p.id);
+      }
     } else if (e.kind === 'rndTasting' && e.payload) {
       const v = versionMap.get(e.payload.versionId);
       // 요청 전 → 시식 중 → 마감 순서만 (DB 트리거와 같은 규칙)
@@ -498,4 +505,98 @@ export const applyPendingRnd = ({ projects = [], versions = [] }, queue = []) =>
   // 프로젝트가 사라진 버전은 숨긴다
   const liveVersions = [...versionMap.values()].filter(v => projectMap.has(v.projectId));
   return { projects: [...projectMap.values()], versions: liveVersions, pendingIds };
+};
+
+// --- 배합표 등록 (5장, PR R4) ------------------------------------------------------
+
+/** 연결된 제품이 지금 배합표에 있는지 (배합표에서 지우면 DB 가 연결을 비운다: ON DELETE SET NULL) */
+export const registeredProduct = (project, products = []) =>
+  (project?.registeredProductId ? products.find(p => p.id === project.registeredProductId) || null : null);
+
+/**
+ * 배합표 등록을 막는 이유 목록 (비어 있으면 등록 가능).
+ * - 이미 등록한 프로젝트, 마지막 버전이 아님, 레시피 없음, 베이스 제품 없음
+ * - 단가표에 연결되지 않은 줄(이름만 있는 원재료), 단가표에서 사라진 원재료(materials 를 줄 때만 검사)
+ * - 비율 합계가 100% 가 아님 (배합표 저장 규칙과 같다)
+ */
+export const registrationBlockers = ({ project, version, versions = [], products = [], materials = null }) => {
+  const out = [];
+  if (!project || !version) return ['프로젝트·버전을 찾을 수 없습니다.'];
+  if (project.registeredProductId) {
+    const p = registeredProduct(project, products);
+    out.push(`이미 배합표에 "${p?.name || '등록한 제품'}"으로 등록한 프로젝트입니다.`);
+  }
+  const mine = projectVersions(versions, project.id);
+  const last = mine[mine.length - 1];
+  if (last && last.id !== version.id) out.push(`마지막 버전(v${last.versionNo})만 등록할 수 있습니다.`);
+  const lines = (version.ingredients || []).map(normalizeLine);
+  if (lines.filter(l => !isBaseLine(l)).length === 0) {
+    out.push('레시피에 원재료가 없습니다.');
+    return out;
+  }
+  const base = version.baseProductId ? products.find(p => p.id === version.baseProductId) : null;
+  if (!base) out.push('베이스 제품을 정하세요.');
+  const unlinked = lines.filter(isUnlinkedLine).map(l => l.name || '(이름 없음)');
+  if (unlinked.length) out.push(`단가표에 연결되지 않은 원재료: ${unlinked.join(', ')} — 단가표에 등록하거나 기존 원재료로 바꾸세요.`);
+  if (Array.isArray(materials) && materials.length > 0) {
+    const ids = new Set(materials.map(m => m.id));
+    const gone = lines.filter(l => l.materialId && !ids.has(l.materialId)).map(l => l.name || l.materialId);
+    if (gone.length) out.push(`단가표에서 찾을 수 없는 원재료: ${gone.join(', ')}`);
+  }
+  const dup = duplicateMaterialIds(lines);
+  if (dup.length) {
+    const names = dup.map(id => lines.find(l => l.materialId === id)?.name || id);
+    out.push(`같은 원재료가 두 번 들어 있습니다: ${names.join(', ')}`);
+  }
+  const sum = recipeRatioSum(lines);
+  if (Math.abs(sum - 100) > 0.001) out.push(`비율 합계가 100%가 아닙니다 (지금 ${sum}%).`);
+  return out;
+};
+
+const PROCESS_DEFAULTS = {
+  shippingLimitDays: 7,
+  expiryDays: 22,
+  defaultSterilizationTemp: 85,
+  defaultSterilizationTime: 30,
+  defaultCoolingTemp: 40,
+  defaultInoculationTemp: 42,
+  defaultHeatingTemp: 43,
+  defaultHeaterTemp: 44
+};
+
+/**
+ * 등록할 플레이버 제품 (id 는 WyshContext.addProduct 가 정한다).
+ * 레시피는 버전 그대로, 출고·소비 기한과 공정 기본값은 같은 베이스의 플레이버 제품 → 베이스 제품 → 기본값 순으로 가져온다.
+ * 부자재(packaging)는 비워 두고 배합표에서 정한다. 버전 메모는 레시피 메모로 옮기고 출처를 앞에 적는다.
+ */
+export const buildRegisteredProduct = ({ project, version, products = [], name, weight, color }) => {
+  const core = versionToFlavorProduct(version, products, { name: String(name || '').trim(), weight });
+  const sibling = products.find(p => p.isFlavor && !p.isSubIngredient && p.baseProductId === core.baseProductId);
+  const base = products.find(p => p.id === core.baseProductId);
+  const pick = (key) => {
+    for (const src of [sibling, base]) {
+      const v = src?.[key];
+      if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return PROCESS_DEFAULTS[key];
+  };
+  const source = `제품 개발 "${project?.name || ''}" v${version?.versionNo || '?'}에서 등록`;
+  const memo = String(version?.memo || '').trim();
+  const { id: _draftId, ...rest } = core;
+  return {
+    ...rest,
+    weight: Math.round(num(weight)),
+    color: color || sibling?.color || 'purple',
+    ...Object.fromEntries(Object.keys(PROCESS_DEFAULTS).map(k => [k, pick(k)])),
+    recipeMemo: memo ? `${source}\n${memo}` : source
+  };
+};
+
+/** 등록 입력 검사. 오류 문구 또는 null */
+export const validateRegistration = ({ name, weight }, products = []) => {
+  const n = String(name || '').trim();
+  if (!n) return '제품명을 입력하세요.';
+  if (products.some(p => String(p.name || '').trim() === n)) return `"${n}" 제품이 이미 배합표에 있습니다. 다른 이름을 쓰세요.`;
+  if (!(num(weight) >= 1)) return '1개 중량(g)을 1 이상으로 입력하세요.';
+  return null;
 };

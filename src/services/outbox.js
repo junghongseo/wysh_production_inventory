@@ -39,7 +39,9 @@ const PUSHERS = {
   rndVersion: { upsert: (v) => remote.pushRndVersion(versionToRow(v)), delete: remote.deleteRndVersion },
   // R3: 시식 요청·마감(버전 저장 뒤에 보낸다), 내 피드백(버전·작성자당 하나)
   rndTasting: { upsert: (t) => remote.setRndTastingStatus(t) },
-  rndFeedback: { upsert: (f) => remote.pushRndFeedback(feedbackToRow(f)) }
+  rndFeedback: { upsert: (f) => remote.pushRndFeedback(feedbackToRow(f)) },
+  // R4: 배합표 등록 뒤 프로젝트에 제품 연결·완료. 같은 등록의 product 추가가 바로 앞에 들어간다
+  rndRegister: { upsert: (r) => remote.registerRndProduct(r) }
 };
 
 const load = () => {

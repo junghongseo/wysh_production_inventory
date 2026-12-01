@@ -1,16 +1,17 @@
 // 제품 개발 탭 (docs/rnd-design.md, 1단계 PR R2·R3): 프로젝트 목록·만들기·편집·상태 변경, 버전 만들기·복사·레시피·메모·예상 원가·삭제,
-// 시식 요청·마감과 피드백 보기. 데이터는 탭을 열 때 읽는다(rnd/useRndData). 배합표 등록은 R4.
+// 시식 요청·마감과 피드백 보기, 마지막 버전의 배합표 등록(R4). 데이터는 탭을 열 때 읽는다(rnd/useRndData).
 import React, { useMemo, useState } from 'react';
 import { useAuth } from '../AuthContext';
 import { useWysh } from '../WyshContext';
 import useRndData, { newRndId } from './rnd/useRndData';
 import ProjectForm from './rnd/ProjectForm';
 import VersionCard from './rnd/VersionCard';
+import RegisterPanel from './rnd/RegisterPanel';
 import { Badge, ChipGroup, hintStyle } from './ledger/ledgerUi';
 import { formatWon } from './recipes/costFormat';
 import {
   RND_STATUSES, RND_STATUS_LABEL, filterProjects, countProjectsByStatus, projectVersions,
-  newFirstVersion, copyVersion, canDeleteProject, defaultUnitWeight
+  newFirstVersion, copyVersion, canDeleteProject, defaultUnitWeight, registeredProduct, buildRegisteredProduct
 } from '../utils/rnd';
 
 // 아래쪽 여백: 오른쪽 아래 AI 매니저 버튼이 마지막 버튼(만들기·저장)을 가리지 않게
@@ -19,13 +20,15 @@ const STATUS_TONE = { active: 'ok', on_hold: 'warn', done: 'muted', dropped: 'da
 
 export default function RndView() {
   const { can, user, profiles, profilesById } = useAuth();
-  const { products, materialCosts } = useWysh();
+  const { products, materialCosts, addProduct } = useWysh();
   const canSeeCost = can('recipes.cost');
+  // 배합표 등록은 배합표 편집 권한이 있는 사람만 (5장)
+  const canRegister = can('menu.recipes');
   const myId = user?.id || null;
 
   const {
     projects, versions, pendingIds, feedbackCounts, feedbackByVersion, missing, catalog, loading, error, reload,
-    saveProject, deleteProject, saveVersion, deleteVersion, setTasting, pendingCount
+    saveProject, deleteProject, saveVersion, deleteVersion, setTasting, registerProduct, pendingCount
   } = useRndData({ useCatalog: !canSeeCost });
 
   const [statusFilter, setStatusFilter] = useState('active');
@@ -33,6 +36,8 @@ export default function RndView() {
   // 편집 중인 프로젝트: null | 'new' | 프로젝트 id
   const [editing, setEditing] = useState(null);
   const [weightInput, setWeightInput] = useState('');
+  // 배합표 등록 창을 연 버전 id
+  const [registering, setRegistering] = useState(null);
 
   const baseProducts = useMemo(
     () => products.filter(p => !p.isFlavor && !p.isSubIngredient && p.category !== 'sub_ingredient'),
@@ -58,7 +63,7 @@ export default function RndView() {
 
   const nameOf = (id) => (id ? profilesById[id]?.display_name || '—' : '—');
 
-  const openProject = (id) => { setSelectedId(id); setEditing(null); setWeightInput(''); };
+  const openProject = (id) => { setSelectedId(id); setEditing(null); setWeightInput(''); setRegistering(null); };
 
   const handleSaveProject = (project) => {
     if (editing === 'new') {
@@ -111,6 +116,14 @@ export default function RndView() {
     setTasting(version, status);
   };
 
+  // 배합표 등록: 제품 추가(product 대기열) → 프로젝트 연결·완료(rndRegister) 순서. 등록 뒤 버전 레시피는 그대로 남는다
+  const handleRegister = ({ name, weight, color }) => {
+    if (!selected || !latest) return;
+    const added = addProduct(buildRegisteredProduct({ project: selected, version: latest, products, name, weight, color }));
+    registerProduct(selected.id, added.id);
+    setRegistering(null);
+  };
+
   const handleDeleteVersion = (version) => {
     if (!window.confirm(`v${version.versionNo}을 영구 삭제합니다. 되돌릴 수 없습니다.\n삭제할까요?`)) return;
     deleteVersion(version.id);
@@ -160,6 +173,7 @@ export default function RndView() {
     const deletable = canDeleteProject(selected.id, versions, feedbackCounts);
     const base = selected.baseProductId ? products.find(p => p.id === selected.baseProductId) : null;
     const newestFirst = selectedVersions.slice().reverse();
+    const linked = registeredProduct(selected, products);
     return (
       <div style={rootStyle}>
         {header}
@@ -186,6 +200,7 @@ export default function RndView() {
               <span>담당 {nameOf(selected.developerId)}</span>
               <span>시작일 {selected.startDate || '—'}</span>
               <span>베이스 {base?.name || '—'}</span>
+              {selected.registeredProductId && <span>배합표 제품 <strong style={{ color: 'var(--text-primary)' }}>{linked?.name || '(배합표에서 찾을 수 없음)'}</strong></span>}
               {canSeeCost && <span>목표 원가 {selected.targetCost === null || selected.targetCost === undefined ? '—' : `${formatWon(selected.targetCost)}원/개`}</span>}
             </div>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -206,12 +221,28 @@ export default function RndView() {
               g (예상 원가 계산용)
             </label>
           )}
-          <span style={{ marginLeft: 'auto' }}>
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            {canRegister && latest && !selected.registeredProductId && registering !== latest.id && (
+              <button type="button" className="btn-secondary" onClick={() => setRegistering(latest.id)}>v{latest.versionNo} 배합표에 등록</button>
+            )}
             {latest
               ? <button type="button" className="btn-primary" onClick={() => handleCopy(latest)}>v{latest.versionNo} 복사해서 새 버전</button>
               : <button type="button" className="btn-primary" onClick={createFirstVersion}>첫 버전 만들기</button>}
           </span>
         </div>
+        {registering && latest && registering === latest.id && !selected.registeredProductId && (
+          <RegisterPanel
+            key={latest.id}
+            project={selected}
+            version={latest}
+            versions={versions}
+            products={products}
+            materials={materials.length ? materials : null}
+            defaultWeight={unitWeight}
+            onRegister={handleRegister}
+            onCancel={() => setRegistering(null)}
+          />
+        )}
         {selectedVersions.length === 0 && <div className="glass-card" style={{ padding: '18px', borderRadius: '12px', ...hintStyle }}>아직 버전이 없습니다. 첫 버전은 빈 레시피에서 시작합니다.</div>}
         {newestFirst.map(v => (
           <VersionCard

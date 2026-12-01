@@ -9,7 +9,8 @@ import {
   validateProject, filterProjects, countProjectsByStatus,
   rowToProject, projectToRow, rowToVersion, versionToRow, applyPendingRnd,
   canOpenTasting, canCloseTasting, validateFeedback, rowToFeedback, feedbackToRow, summarizeFeedback,
-  groupFeedbackByVersion, rowToTastingRequest, applyPendingTastings, countPendingTastings, applyPendingFeedback
+  groupFeedbackByVersion, rowToTastingRequest, applyPendingTastings, countPendingTastings, applyPendingFeedback,
+  registeredProduct, registrationBlockers, buildRegisteredProduct, validateRegistration
 } from './rnd.js';
 
 const plain = { id: 'p-plain', name: '위시그릭 019', isFlavor: false, weight: 450, yield: 28, ingredients: [{ name: '원유', ratio: 100, materialId: 'm-milk' }] };
@@ -321,4 +322,80 @@ test('대기 중인 시식 요청·마감과 새 버전의 자동 마감을 화�
   ]);
   assert.equal(r.versions.find(v => v.id === 'v2').tastingStatus, 'closed');
   assert.equal(r.versions.find(v => v.id === 'v3').tastingStatus, 'none');
+});
+
+// --- R4 배합표 등록 ---
+
+const regProject = { id: 'p1', name: '바닐라 프로젝트', status: 'active', registeredProductId: null };
+const regV1 = { id: 'v1', projectId: 'p1', versionNo: 1, baseProductId: 'p-plain', memo: '', tastingStatus: 'closed',
+  ingredients: [{ productId: 'p-plain', name: '위시그릭 019', ratio: 90 }, { materialId: 'm-sugar', name: '설탕', ratio: 10 }] };
+const regV2 = { ...regV1, id: 'v2', versionNo: 2, memo: '설탕 먼저 녹임', tastingStatus: 'none' };
+
+test('배합표 등록 막는 이유: 정상 버전은 없음', () => {
+  assert.deepEqual(registrationBlockers({ project: regProject, version: regV2, versions: [regV1, regV2], products, materials }), []);
+});
+
+test('배합표 등록 막는 이유: 이미 등록·마지막 버전 아님·합계·연결 안 된 줄·베이스 없음·사라진 원재료·중복', () => {
+  const versions = [regV1, regV2];
+  let r = registrationBlockers({ project: { ...regProject, registeredProductId: 'f-a' }, version: regV2, versions, products, materials });
+  assert.ok(r.some(m => m.includes('이미') && m.includes('딸기')));
+  r = registrationBlockers({ project: regProject, version: regV1, versions, products, materials });
+  assert.ok(r.some(m => m.includes('마지막 버전(v2)')));
+  const v = (ingredients, extra = {}) => ({ ...regV2, ingredients, ...extra });
+  r = registrationBlockers({ project: regProject, version: v([{ productId: 'p-plain', name: 'x', ratio: 80 }, { materialId: 'm-sugar', name: '설탕', ratio: 10 }]), versions: [], products, materials });
+  assert.ok(r.some(m => m.includes('100%') && m.includes('90')));
+  r = registrationBlockers({ project: regProject, version: v([{ productId: 'p-plain', name: 'x', ratio: 90 }, { name: '바닐라빈', ratio: 10 }]), versions: [], products, materials });
+  assert.ok(r.some(m => m.includes('연결되지 않은') && m.includes('바닐라빈')));
+  r = registrationBlockers({ project: regProject, version: v([{ materialId: 'm-sugar', name: '설탕', ratio: 100 }], { baseProductId: null }), versions: [], products, materials });
+  assert.ok(r.some(m => m.includes('베이스')));
+  r = registrationBlockers({ project: regProject, version: v([{ productId: 'p-plain', name: 'x', ratio: 90 }, { materialId: 'm-gone', name: '옛 원료', ratio: 10 }]), versions: [], products, materials });
+  assert.ok(r.some(m => m.includes('찾을 수 없는') && m.includes('옛 원료')));
+  // 원재료 목록을 모르면(null) 사라진 원재료 검사는 하지 않는다
+  r = registrationBlockers({ project: regProject, version: v([{ productId: 'p-plain', name: 'x', ratio: 90 }, { materialId: 'm-gone', name: '옛 원료', ratio: 10 }]), versions: [], products, materials: null });
+  assert.deepEqual(r, []);
+  r = registrationBlockers({ project: regProject, version: v([{ productId: 'p-plain', name: 'x', ratio: 80 }, { materialId: 'm-sugar', name: '설탕', ratio: 10 }, { materialId: 'm-sugar', name: '설탕', ratio: 10 }]), versions: [], products, materials });
+  assert.ok(r.some(m => m.includes('두 번')));
+  r = registrationBlockers({ project: regProject, version: v([{ productId: 'p-plain', name: 'x', ratio: 100 }]), versions: [], products, materials });
+  assert.ok(r.some(m => m.includes('원재료가 없습니다')));
+});
+
+test('등록 제품: 버전 레시피 그대로, 기한·공정값은 같은 베이스 플레이버 → 베이스 → 기본값, 메모에 출처', () => {
+  const sib = { ...flavorA, color: 'pink', shippingLimitDays: 5, expiryDays: 14, defaultHeaterTemp: 50 };
+  const list = [plain, sib, flavorB];
+  const p = buildRegisteredProduct({ project: regProject, version: regV2, products: list, name: ' 바닐라 ', weight: '130' });
+  assert.equal(p.id, undefined);
+  assert.equal(p.name, '바닐라');
+  assert.equal(p.weight, 130);
+  assert.equal(p.category, 'flavor');
+  assert.equal(p.isFlavor, true);
+  assert.equal(p.baseProductId, 'p-plain');
+  assert.equal(p.yield, 100);
+  assert.deepEqual(p.packaging, []);
+  assert.deepEqual(p.ingredients, [{ name: '위시그릭 019', ratio: 90 }, { name: '설탕', ratio: 10, materialId: 'm-sugar' }]);
+  assert.equal(p.color, 'pink');
+  assert.equal(p.shippingLimitDays, 5);
+  assert.equal(p.expiryDays, 14);
+  assert.equal(p.defaultHeaterTemp, 50);
+  assert.equal(p.defaultSterilizationTemp, 85);
+  assert.equal(p.recipeMemo, '제품 개발 "바닐라 프로젝트" v2에서 등록\n설탕 먼저 녹임');
+  assert.equal(buildRegisteredProduct({ project: regProject, version: regV2, products: list, name: 'x', weight: 1, color: 'teal' }).color, 'teal');
+});
+
+test('등록 입력 검사·연결 제품 찾기', () => {
+  assert.equal(validateRegistration({ name: '바닐라', weight: 130 }, products), null);
+  assert.match(validateRegistration({ name: ' ', weight: 130 }, products), /제품명/);
+  assert.match(validateRegistration({ name: '딸기', weight: 130 }, products), /이미/);
+  assert.match(validateRegistration({ name: '바닐라', weight: 0 }, products), /중량/);
+  assert.equal(registeredProduct({ registeredProductId: 'f-b' }, products), flavorB);
+  assert.equal(registeredProduct({ registeredProductId: 'gone' }, products), null);
+  assert.equal(registeredProduct({ registeredProductId: null }, products), null);
+});
+
+test('대기 중인 배합표 등록: 프로젝트에 제품 연결·완료로 보인다', () => {
+  const r = applyPendingRnd({ projects: [regProject], versions: [regV2] }, [
+    { kind: 'rndRegister', op: 'upsert', key: 'p1', payload: { projectId: 'p1', productId: 'prod-1' } }
+  ]);
+  assert.equal(r.projects[0].registeredProductId, 'prod-1');
+  assert.equal(r.projects[0].status, 'done');
+  assert.ok(r.pendingIds.has('p1'));
 });
