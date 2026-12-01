@@ -79,6 +79,9 @@ assert(ALL_PERMISSION_KEYS.includes('menu.rnd'), '제품 개발 권한이 권한
 assert(can(user(['menu.rnd']), 'menu.rnd') === true, '제품 개발 권한');
 assert(can(user(['menu.recipes']), 'menu.rnd') === false, '레시피 권한만으로는 제품 개발 불가');
 assert(can(user([], { is_admin: true }), 'menu.rnd') === true, '관리자는 제품 개발 가능');
+assert(canViewTab(user(['menu.rnd']), 'rnd-view') === true, '개발 탭');
+assert(canViewTab(user(['menu.recipes', 'recipes.cost']), 'rnd-view') === false, '레시피·원가 권한만으로는 개발 탭을 볼 수 없음');
+assert(firstAllowedTab(user(['menu.rnd'])) === 'rnd-view', '개발 권한만: 개발 탭');
 
 console.log('\n[badges]');
 const reports = [

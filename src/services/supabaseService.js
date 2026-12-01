@@ -763,3 +763,59 @@ export const pushOrderItemMapping = async (row) => {
     return settle('Supabase Push Error (order_item_mappings):', e);
   }
 };
+
+// --- 제품 개발(R&D) R2: 프로젝트·버전 (supabase_rnd_migration.sql, docs/rnd-design.md) ---
+// 읽기·쓰기는 menu.rnd 만 (RLS). 전체 동기화에 넣지 않고 개발 탭을 열 때 읽는다.
+
+// DB 규칙(트리거)이 거절한 저장은 이유를 알려 준다 (예: 피드백이 생긴 버전 삭제·레시피 수정)
+const settleRnd = (label, error) => {
+  if (error && error.code === 'P0001' && typeof window !== 'undefined') {
+    recordPushFailure();
+    console.error(label, error);
+    window.alert(`저장되지 않았습니다: ${error.message}\n잠시 후 화면이 서버 상태로 돌아갑니다.`);
+    return { ok: false, retryable: false };
+  }
+  return settle(label, error);
+};
+
+const rndWrite = async (label, run) => {
+  if (!supabase) return { ok: false, retryable: true };
+  try {
+    const { error } = await run();
+    return settleRnd(label, error);
+  } catch (e) {
+    return settleRnd(label, e);
+  }
+};
+
+/** 개발 프로젝트·버전·피드백 수(버전별). 표가 아직 없으면 missing: true */
+export const fetchRndData = async () => {
+  if (!supabase) throw new Error('Supabase client not initialized');
+  try {
+    const [projects, versions, feedback] = await Promise.all([
+      fetchAllPages(() => supabase.from('rnd_projects').select('*').order('start_date', { ascending: false }).order('id')),
+      fetchAllPages(() => supabase.from('rnd_versions').select('*').order('project_id').order('version_no')),
+      fetchAllPages(() => supabase.from('rnd_feedback').select('version_id').order('id'))
+    ]);
+    return { projects, versions, feedback, missing: false };
+  } catch (e) {
+    if (isMissingObject(e)) return { projects: [], versions: [], feedback: [], missing: true };
+    throw e;
+  }
+};
+
+/** 프로젝트 저장 (같은 id 는 덮어쓴다). row: utils/rnd.js projectToRow */
+export const pushRndProject = (row) =>
+  rndWrite('Supabase Push Error (rnd_projects):', () => supabase.from('rnd_projects').upsert(row));
+
+/** 프로젝트 영구 삭제 (버전은 함께 지워짐). 피드백이 있으면 DB 가 막는다 */
+export const deleteRndProject = (id) =>
+  rndWrite('Supabase Delete Error (rnd_projects):', () => supabase.from('rnd_projects').delete().eq('id', id));
+
+/** 버전 저장. row: utils/rnd.js versionToRow (시식 상태 없음) */
+export const pushRndVersion = (row) =>
+  rndWrite('Supabase Push Error (rnd_versions):', () => supabase.from('rnd_versions').upsert(row));
+
+/** 버전 영구 삭제. 피드백이 있으면 DB 가 막는다 */
+export const deleteRndVersion = (id) =>
+  rndWrite('Supabase Delete Error (rnd_versions):', () => supabase.from('rnd_versions').delete().eq('id', id));

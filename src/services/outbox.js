@@ -7,6 +7,7 @@ import { recordPushFailure } from './pushTracker';
 import { enqueue, removeIfUnchanged, markAttempt } from '../utils/outboxQueue';
 import { lotToRow, entryToRow, lotPriceToRow, confirmationToRow } from '../utils/materialLedger';
 import { boxRuleToRow, mappingToRow } from '../utils/shippingPackaging';
+import { projectToRow, versionToRow } from '../utils/rnd';
 
 const STORAGE_KEY = 'wysh_outbox';
 // 온라인인데도 계속 실패하는 항목은 이 횟수 뒤 버린다 (한 항목 때문에 뒤의 저장이 모두 막히지 않도록).
@@ -28,7 +29,10 @@ const PUSHERS = {
   // 3단계 박스 규칙표: 설정 표라 같은 id 는 덮어쓴다. utils/shippingPackaging.js
   shippingPackRule: { upsert: (rule) => remote.pushShippingPackRule(boxRuleToRow(rule)) },
   // 3단계 주문 상품명 연결표: 상품명이 키, 같은 상품명은 덮어쓴다
-  orderItemMapping: { upsert: (m) => remote.pushOrderItemMapping(mappingToRow(m)) }
+  orderItemMapping: { upsert: (m) => remote.pushOrderItemMapping(mappingToRow(m)) },
+  // 제품 개발(R&D): 프로젝트 → 버전 순서로 넣어야 한다(외래 키). 프로젝트 삭제는 버전도 함께 지운다. utils/rnd.js
+  rndProject: { upsert: (p) => remote.pushRndProject(projectToRow(p)), delete: remote.deleteRndProject },
+  rndVersion: { upsert: (v) => remote.pushRndVersion(versionToRow(v)), delete: remote.deleteRndVersion }
 };
 
 const load = () => {
